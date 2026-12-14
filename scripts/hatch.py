@@ -84,7 +84,8 @@ def owner_terms(home: Path) -> list[str]:
         value = owner[key]
         if value and value != "the owner":
             terms.add(value)
-            terms.update(part for part in re.split(r"\W+", value) if len(part) >= 3)
+            terms.update(part for part in re.split(r"\W+", value)
+                         if len(part) >= 3 and part.lower() not in {"the", "owner"})
     return sorted(terms, key=len, reverse=True)
 
 

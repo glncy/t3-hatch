@@ -302,3 +302,25 @@ class HatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_doctor_flags_bots_home_remote(self):
+        self.init()
+        code, out = run("doctor")
+        self.assertIn("✅ bots home has no git remote", out)
+        subprocess.run(["git", "-C", str(self.home), "remote", "add", "origin", "https://example.com/x.git"], check=True)
+        code, out = run("doctor")
+        self.assertIn("⛔ bots home has no git remote (found: origin", out)
+        self.assertEqual(code, 1)
+
+    def test_doctor_specialist_without_primary_is_a_warning(self):
+        code, out = run("init", "--name", "x", "--specialist")
+        code, out = run("doctor")
+        self.assertIn("⚠️ no primary yet", out)
+        self.assertNotIn("⛔", out)
+
+    def test_doctor_warns_on_per_bot_mcp_json(self):
+        self.init()
+        run("new-bot", "--id", "bot-mcpx", "--name", "Sage", "--job", "chief of staff")
+        (self.home / "bot-mcpx" / ".mcp.json").write_text("{}")
+        code, out = run("doctor", "bot-mcpx")
+        self.assertIn("⚠️ Sage: has a .mcp.json", out)

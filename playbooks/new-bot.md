@@ -5,7 +5,7 @@
    defaults for the rest.
    1. Its one job, and what "done well" looks like.
    2. What it must never do (anti-jobs). Recommend the actions nearest its job.
-   3. Name, emoji and voice.
+   3. Name, emoji, a short role (`Chief of Staff`, `Ticket Manager`) and voice.
    4. What it remembers, and where (recommend `<bots home>/<slug>/memory/`).
    5. Does it run anything on its own (routines)? When? Recommend none until it has proven itself.
    6. Which apps it needs, and whether it hands work to helpers or does it itself.
@@ -14,9 +14,12 @@
    each bot gets a permanent short id (`bot-xxxx`) as its folder, so its name can change any time.
 3. **Build:** `hatch new-bot --name "<Name>" --emoji "<emoji>" --job "<one line>" --ask-for "<what to ask it for>"` (add `--delegates` if it hands work to helpers: it gets a flight log).
    Then fill in every `<TODO: …>` in its `AGENTS.md` (job, anti-jobs, memory, limits) and its `personality.md`;
-   `hatch doctor <id>` counts what's left. Add `.mcp.json` only with the integrations it needs (no secrets in it). Commit.
+   `hatch doctor <id>` counts what's left. Integrations are MCP servers the owner adds in T3 Code's settings
+   (Settings → Tools), named `<org>-<service>`; never a per-bot `.mcp.json`. A helper script several bots share
+   goes in `<bots home>/shared/bin/<org>-<tool>`, called by full path, with its token in `~/.config/<org>/`
+   (never in the bots home). Commit.
 4. **Hand over** (with the owner's yes): create the T3 project at the bot's folder (`t3_project_create`, title
-   `<emoji> <Name>`), put its `projectId` in `bots.json`, then start its first thread idle (`t3_thread_launch`
+   `<Name> · <role>`, no emoji in the title), set the bot's emoji as the project icon (`t3_project_update`), put its `projectId` in `bots.json`, then start its first thread idle (`t3_thread_launch`
    with no message, `runtimeMode: "auto"`). Put that thread in the **🤖 Bots** group (`groups.bots` in `bots.json`). T3 puts a
    launched thread in *your* group first, so `ungroup` it, then `group` it. The owner says the first "hi": a message
    from you is a bot message.

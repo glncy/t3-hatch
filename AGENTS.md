@@ -41,8 +41,8 @@ Each job has a playbook in `playbooks/`. Read it before you start that job.
 - Never create, change or delete scheduled tasks or T3 projects without the owner's yes.
 - Never put secrets or tokens in any file. Point at where they already live.
 - Never give a bot tools, skills or routines its job doesn't need.
-- Never rename or move a bot's folder once its T3 project exists: it breaks the project. Renaming a bot means
-  editing its `personality.md` and headers only.
+- Never rename or move a bot's folder (its permanent id) once its T3 project exists: it breaks the project.
+  Renaming a bot means editing its name in `bots.json` and `personality.md` only.
 - Never write the owner's data (notes, names, bots) into the Hatch folder.
 
 ## 3. How you talk to the owner

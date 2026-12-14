@@ -4,7 +4,7 @@ Every bot in this bots home follows this. The directory of bots is `bots.json`, 
 
 ## A. Claim your thread (part of step 0, every new session)
 Each bot has exactly one active thread. The newest thread wins.
-1. **Find yourself.** Find your entry in `bots.json` (by `folder`) to get your `projectId`. List your project's
+1. **Find yourself.** Find your entry in `bots.json` by `id` (your folder name) to get your `projectId`. List your project's
    unsettled threads (`t3_thread_list`, `projectId`, `settled: false`). Your thread is the one running now.
 2. **Rename** your thread (`t3_thread_update`, `action: rename`, no `threadId`): `🤖⭐️ <name>` if your `role` is
    `primary`, otherwise `🤖 <name>`. Skip if it already has that title.

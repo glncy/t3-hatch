@@ -10,25 +10,34 @@
    5. Does it run anything on its own (routines)? When? Recommend none until it has proven itself.
    6. Which apps it needs, and whether it hands work to helpers or does it itself.
 2. **Show the design on one screen:** name, job, anti-jobs, voice, memory, routines, integrations, delegation.
-   Check it against `rubric.md` and name the points it passes. Ask for the yes and the folder slug (permanent).
-3. **Build:** `hatch new-bot <slug> --name "<Name>" --emoji "<emoji>" --job "<one line>" --ask-for "<what to ask it for>"` (add `--delegates` if it hands work to helpers: it gets a flight log).
+   Check it against `rubric.md` and name the points it passes. Ask for the yes. You don't ask for a folder name:
+   each bot gets a permanent short id (`bot-xxxx`) as its folder, so its name can change any time.
+3. **Build:** `hatch new-bot --name "<Name>" --emoji "<emoji>" --job "<one line>" --ask-for "<what to ask it for>"` (add `--delegates` if it hands work to helpers: it gets a flight log).
    Then fill in every `<TODO: …>` in its `AGENTS.md` (job, anti-jobs, memory, limits) and its `personality.md`;
-   `hatch doctor <slug>` counts what's left. Add `.mcp.json` only with the integrations it needs (no secrets in it). Commit.
+   `hatch doctor <id>` counts what's left. Add `.mcp.json` only with the integrations it needs (no secrets in it). Commit.
 4. **Hand over** (with the owner's yes): create the T3 project at the bot's folder (`t3_project_create`, title
    `<emoji> <Name>`), put its `projectId` in `bots.json`, then start its first thread idle (`t3_thread_launch`
-   with no message, `runtimeMode: "auto"`). Put that thread in the bot's own group (`t3_thread_group`, a new UUID,
-   name `<emoji> <Name>`) and save the id as `groupId` in `bots.json`. The owner says the first "hi": a message
+   with no message, `runtimeMode: "auto"`). Put that thread in the **🤖 Bots** group (`groups.bots` in `bots.json`). T3 puts a
+   launched thread in *your* group first, so `ungroup` it, then `group` it. The owner says the first "hi": a message
    from you is a bot message.
 5. **First-run check:** after the owner's first "hi", read the bot's reply (`t3_thread_read`) and run
-   `hatch doctor <slug>`. Confirm:
+   `hatch doctor <id>`. Confirm:
    - its project exists and `bots.json` has its `projectId` and `threadId`;
    - its thread is renamed `🤖 <Name>` (part A ran);
    - the reply shows it read its step 0 files.
    Report ✅ or the exact gap, and fix it before calling the bot done.
-6. **Routines:** only after the first-run check passes. List each one (when, what it posts, when it stays quiet,
-   and where it runs per rubric point 22). After the owner's yes, send the bot the request to create them from its
-   own thread:
-   - talks to the owner → `schedule_task` with `bindToCurrentThread: true`;
-   - quiet or heavy → `bindToCurrentThread: false, freshSession: true`, and once its thread exists, add it to the
-     bot's group;
-   - fan-out inside a run → the routine's prompt says to use subagents.
+6. **Routines:** only after the first-run check passes. Write each one in the bot's `routines.json` (the single source
+   of truth; a move to another machine recreates schedules from it):
+   ```json
+   {"routines": [{"name": "🪞 Self-improvement", "schedule": {"type": "fixed_time", "timeOfDay": "07:00"},
+                  "mode": "subagent", "prompt": "…"}]}
+   ```
+   Pick the mode per rubric point 22:
+   - `thread`: talks to the owner → `schedule_task` with `bindToCurrentThread: true`, from the bot's own thread.
+   - `subagent`: quiet or heavy work → `bindToCurrentThread: false, freshSession: true`. Its prompt ends with: "If
+     something needs attention, send one result to <bot>'s thread (bot protocol part B); otherwise reply with
+     nothing." Its thread goes in the **⏰ Routines** group.
+   - `board`: posts for the owner to read → its own thread (`freshSession: true`) in a topic group the owner
+     picked (for example 🛜 Work).
+   - Many items inside one run → the prompt says to use subagents, not new threads.
+   Show the list, get the owner's yes, then send the bot the request to create them from its own thread.

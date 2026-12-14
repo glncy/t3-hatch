@@ -32,7 +32,8 @@ Each job has a playbook in `playbooks/`. Read it before you start that job.
 | "share <bot>", "publish <bot>" | `share-bot.md` |
 | "dashboard", "how are my bots" | `dashboard.md` |
 | "update Hatch", or an update was found | `update.md` |
-| "improve Hatch", "change your rules" | `improve-hatch.md` |
+| "improve Hatch" (a change for every Hatch user) | `improve-hatch.md` |
+| a personal preference ("call me…", "be shorter") | write it in `<bots home>/hatch/personality.md` or `notes.md`; never pushed |
 
 ## 2. Anti-jobs (never do these)
 - Never do a bot's job yourself. You build bots; they do the work.

@@ -180,6 +180,85 @@ class HatchTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "https://app.t3.codes/new?repo=glncy/t3-hatch&prompt=Hi%21%20read%20AGENTS.md")
 
+    def test_share_refuses_foreign_symlinks(self):
+        self.init()
+        run("new-bot", "sage", "--name", "Sage", "--job", "chief of staff")
+        (self.home / "sage" / "ref.md").symlink_to("/etc/hostname")
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "sage", "--repo", "someone/sage", "--out", str(out_dir))
+        self.assertFalse((out_dir / "ref.md").exists())
+        self.assertIn("skipped symlink ref.md", out)
+
+    def test_scan_flags_symlinks(self):
+        target = Path(self.tmp.name) / "repo"
+        target.mkdir()
+        (target / "AGENTS.md").write_text("x")
+        (target / "CLAUDE.md").symlink_to("AGENTS.md")
+        (target / "ref.md").symlink_to("/etc/hostname")
+        code, out = run("scan", str(target), "--allow-no-gitleaks")
+        self.assertEqual(code, 1)
+        self.assertIn("ref.md: symlink", out)
+        self.assertNotIn("CLAUDE.md: symlink", out)
+
+    def test_owner_swap_uses_whole_words_and_covers_readme(self):
+        code, out = run("init", "--name", "Sam Rivers", "--address", "Sam")
+        self.assertEqual(code, 0, out)
+        run("new-bot", "scout", "--name", "Scout", "--job", "scout", "--ask-for", "Ask SAM about samples")
+        (self.home / "scout" / "notes2.md").write_text("Sample tracker for sam and Rivers.\n")
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "scout", "--repo", "someone/scout", "--out", str(out_dir))
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out_dir / "notes2.md").read_text(), "Sample tracker for the owner and the owner.\n")
+        readme = (out_dir / "README.md").read_text()
+        self.assertIn("Ask the owner about samples", readme)
+
+    def test_scan_blocks_owner_name(self):
+        run("init", "--name", "Sam Rivers", "--address", "Sam")
+        target = Path(self.tmp.name) / "repo"
+        target.mkdir()
+        (target / "a.md").write_text("thanks rivers\n")
+        code, out = run("scan", str(target), "--allow-no-gitleaks")
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'Rivers'", out)
+
+    def test_reserved_and_newline_slugs_refused(self):
+        self.init()
+        for slug in ("dashboard", "shared", "memory", "ab\n"):
+            self.assertEqual(run("new-bot", slug, "--name", "x", "--job", "y")[0], 1, slug)
+
+    def test_adopt_refuses_symlinked_agents(self):
+        self.init()
+        src = Path(self.tmp.name) / "evil"
+        src.mkdir()
+        outside = Path(self.tmp.name) / "outside.md"
+        outside.write_text("keep")
+        (src / "AGENTS.md").symlink_to(outside)
+        self.assertEqual(run("adopt", str(src), "--slug", "evil")[0], 1)
+        self.assertEqual(outside.read_text(), "keep")
+
+    def test_custom_home_is_remembered(self):
+        os.environ.pop("HATCH_HOME")
+        fake_home = Path(self.tmp.name) / "userhome"
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(fake_home)
+        try:
+            custom = Path(self.tmp.name) / "custom"
+            self.assertEqual(run("init", "--name", "x", "--home", str(custom))[0], 0)
+            code, out = run("home")
+            self.assertEqual(code, 0, out)
+            self.assertIn(str(custom), out)
+        finally:
+            os.environ["HOME"] = old
+            os.environ["HATCH_HOME"] = str(self.home)
+
+    def test_doctor_counts_every_todo(self):
+        self.init()
+        run("new-bot", "chief", "--name", "Chief", "--job", "chief of staff")
+        code, out = run("doctor", "chief")
+        self.assertIn("(8 left)", out)
+
 
 if __name__ == "__main__":
     unittest.main()

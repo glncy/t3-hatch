@@ -11,9 +11,9 @@
    6. Which apps it needs, and whether it hands work to helpers or does it itself.
 2. **Show the design on one screen:** name, job, anti-jobs, voice, memory, routines, integrations, delegation.
    Check it against `rubric.md` and name the points it passes. Ask for the yes and the folder slug (permanent).
-3. **Build:** `hatch new-bot <slug> --name "<Name>" --emoji "<emoji>" --job "<one line>" --ask-for "<what to ask it for>"`.
-   Then fill in its `AGENTS.md` (job, anti-jobs, memory, limits) and `personality.md`. Add `flight-log.md` only if
-   it delegates, and `.mcp.json` only with the integrations it needs (no secrets in it). Commit.
+3. **Build:** `hatch new-bot <slug> --name "<Name>" --emoji "<emoji>" --job "<one line>" --ask-for "<what to ask it for>"` (add `--delegates` if it hands work to helpers: it gets a flight log).
+   Then fill in every `<TODO: …>` in its `AGENTS.md` (job, anti-jobs, memory, limits) and its `personality.md`;
+   `hatch doctor <slug>` counts what's left. Add `.mcp.json` only with the integrations it needs (no secrets in it). Commit.
 4. **Hand over** (with the owner's yes): create the T3 project at the bot's folder (`t3_project_create`, title
    `<emoji> <Name>`), put its `projectId` in `bots.json`, then start its first thread idle (`t3_thread_launch`
    with no message, `runtimeMode: "auto"`). Put that thread in the bot's own group (`t3_thread_group`, a new UUID,

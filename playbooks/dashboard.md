@@ -1,7 +1,8 @@
 # Bot dashboard
 
 1. Run `hatch dashboard`. It writes `<bots home>/dashboard/index.html`: one card per bot with its role, job, last
-   thread update, open items from its flight log (❓ and ⛔ rows) and doctor status.
+   thread update, open items from its flight log (❓ and ⛔ rows) and whether its core files exist. Run
+   `hatch doctor` for the full health check.
 2. To add live data the script can't see (last routine runs, running threads), read it with `t3_thread_list` and
    `list_scheduled_tasks`, save it as `<bots home>/dashboard/live.json`, and run `hatch dashboard` again. The page
    shows it.

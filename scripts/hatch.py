@@ -19,7 +19,9 @@ from pathlib import Path
 
 HATCH_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_HOME = "~/.t3/projects/t3-hatch-bots"
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
+RESERVED_SLUGS = {"hatch", "shared", "dashboard", "memory"}
+POINTER = Path("~/.config/hatch/home")
 PLACEHOLDER_RE = re.compile(r"\{\{[a-z_]+\}\}")
 
 # Files and folders that hold a bot's live state or private data. Never shared.
@@ -33,7 +35,17 @@ SHARE_EXCLUDE_SUFFIXES = (".log", ".jsonl", ".sqlite", ".db")
 # ---------------------------------------------------------------- basics
 
 def bots_home() -> Path:
-    return Path(os.path.expanduser(os.environ.get("HATCH_HOME") or DEFAULT_HOME))
+    """$HATCH_HOME, else the home saved by `init`, else the default."""
+    if os.environ.get("HATCH_HOME"):
+        return Path(os.path.expanduser(os.environ["HATCH_HOME"]))
+    pointer = Path(os.path.expanduser(str(POINTER)))
+    if pointer.exists() and pointer.read_text().strip():
+        return Path(pointer.read_text().strip())
+    return Path(os.path.expanduser(DEFAULT_HOME))
+
+
+def valid_slug(slug: str) -> bool:
+    return bool(SLUG_RE.fullmatch(slug)) and slug not in RESERVED_SLUGS
 
 
 def registry_path(home: Path) -> Path:
@@ -45,7 +57,11 @@ def load_registry(home: Path) -> dict:
 
 
 def save_registry(home: Path, data: dict) -> None:
-    registry_path(home).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    """Write bots.json atomically, so a crash or a parallel writer never leaves half a file."""
+    path = registry_path(home)
+    tmp = path.with_name(f".bots.json.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
 
 
 def read_owner(home: Path) -> dict:
@@ -58,6 +74,26 @@ def read_owner(home: Path) -> dict:
             if m and m.group(1) in keys and m.group(2).strip():
                 owner[keys[m.group(1)]] = m.group(2).strip()
     return owner
+
+
+def owner_terms(home: Path) -> list[str]:
+    """The owner's name, address and each name part of 3+ letters: private in anything shared."""
+    owner = read_owner(home)
+    terms: set[str] = set()
+    for key in ("name", "address"):
+        value = owner[key]
+        if value and value != "the owner":
+            terms.add(value)
+            terms.update(part for part in re.split(r"\W+", value) if len(part) >= 3)
+    return sorted(terms, key=len, reverse=True)
+
+
+def swap_owner(text: str, home: Path) -> str:
+    """Replace the bots-home path and the owner's names with neutral words (whole words, any case)."""
+    text = text.replace(str(home), DEFAULT_HOME)
+    for term in owner_terms(home):
+        text = re.sub(rf"(?<!\w){re.escape(term)}(?!\w)", "the owner", text, flags=re.I)
+    return text
 
 
 def bot_dir(home: Path, bot: dict) -> Path:
@@ -104,7 +140,7 @@ def cmd_home(args) -> int:
 
 
 def cmd_init(args) -> int:
-    home = Path(os.path.expanduser(args.home)) if args.home else bots_home()
+    home = (Path(os.path.expanduser(args.home)) if args.home else bots_home()).resolve()
     if registry_path(home).exists():
         print(f"already set up: {home}")
         return 1
@@ -124,7 +160,7 @@ def cmd_init(args) -> int:
     )
     (home / "hatch" / "private-terms.txt").write_text(
         "# Words that must never appear in anything shared or published (one per line).\n"
-        "# Company and client names, machine names, private project names. Case doesn't matter.\n"
+        "# Company and client names, machine names, private project names. Whole words, any case.\n"
     )
     (home / ".gitignore").write_text("dashboard/\n")
     save_registry(home, {
@@ -138,14 +174,18 @@ def cmd_init(args) -> int:
     })
     git(home, "init", "-q", "-b", "main")
     git_commit(home, "Set up Hatch bots home")
+    if not os.environ.get("HATCH_HOME"):
+        pointer = Path(os.path.expanduser(str(POINTER)))
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(str(home.resolve()) + "\n")
     print(f"✅ bots home created: {home}")
     return 0
 
 
 def cmd_new_bot(args) -> int:
     home = bots_home()
-    if not SLUG_RE.match(args.slug) or args.slug == "hatch":
-        print("⛔ slug must be 2–41 lowercase letters, digits or dashes (and not 'hatch')")
+    if not valid_slug(args.slug):
+        print(f"⛔ slug must be 2–41 lowercase letters, digits or dashes, and not one of {sorted(RESERVED_SLUGS)}")
         return 1
     target = home / args.slug
     if target.exists():
@@ -186,8 +226,12 @@ def cmd_adopt(args) -> int:
     if not (src / "AGENTS.md").exists():
         print(f"⛔ {src} has no AGENTS.md")
         return 1
+    agents = src / "AGENTS.md"
+    if agents.is_symlink() or agents.resolve().parent != src:
+        print("⛔ AGENTS.md must be a regular file inside the folder")
+        return 1
     slug = args.slug or src.name
-    if not SLUG_RE.match(slug):
+    if not valid_slug(slug):
         print("⛔ pass --slug: lowercase letters, digits or dashes")
         return 1
     reg = load_registry(home)
@@ -244,7 +288,7 @@ def cmd_doctor(args) -> int:
                       f"{name}: step 0 runs bot-protocol part A"))
         left = sorted(set(PLACEHOLDER_RE.findall(text)))
         lines.append(("✅" if not left else "⛔", f"{name}: no unfilled placeholders" + (f" ({', '.join(left)})" if left else "")))
-        todo = len(re.findall(r"^\s*-?\s*<[^>]+>", text, re.M))
+        todo = text.count("<TODO")
         lines.append(("✅" if not todo else "⚠️", f"{name}: no template lines left to fill" + (f" ({todo} left)" if todo else "")))
         lines.append(("✅" if bot.get("projectId") else "⚠️", f"{name}: T3 project registered"))
         lines.append(("✅" if bot.get("threadId") else "⚠️", f"{name}: thread registered"))
@@ -265,7 +309,7 @@ SAFE_HOME_USERS = {"user", "you", "me", "example", "runner", "<user>"}
 
 
 def private_terms(extra: str | None) -> list[str]:
-    terms: list[str] = []
+    terms: list[str] = owner_terms(bots_home())
     files = [bots_home() / "hatch" / "private-terms.txt"]
     if extra:
         files.append(Path(os.path.expanduser(extra)))
@@ -277,21 +321,28 @@ def private_terms(extra: str | None) -> list[str]:
 
 def scan(root: Path, terms: list[str], honor_ignore: bool = True) -> list[str]:
     findings: list[str] = []
-    lowered = [(t, t.lower()) for t in terms]
+    patterns = [(t, re.compile(rf"(?<!\w){re.escape(t)}(?!\w)", re.I)) for t in terms]
     for path in sorted(root.rglob("*")):
-        if ".git" in path.relative_to(root).parts or not path.is_file() or path.is_symlink():
+        if ".git" in path.relative_to(root).parts:
             continue
+        rel = path.relative_to(root)
+        if path.is_symlink():
+            target = os.readlink(path)
+            if not (rel.name == "CLAUDE.md" and target == "AGENTS.md"):
+                findings.append(f"{rel}: symlink to '{target}' (only CLAUDE.md -> AGENTS.md is allowed)")
+            continue
+        if not path.is_file():
+            continue
+        honor = honor_ignore and rel.parts[0] == "tests"
         try:
             text = path.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        rel = path.relative_to(root)
         for n, line in enumerate(text.splitlines(), 1):
-            if honor_ignore and "hatch-scan: ignore" in line:
+            if honor and "hatch-scan: ignore" in line:
                 continue
-            low = line.lower()
-            for term, tl in lowered:
-                if tl in low:
+            for term, pat in patterns:
+                if pat.search(line):
                     findings.append(f"{rel}:{n}: private term '{term}'")
             for m in HOMEPATH_RE.finditer(line):
                 if m.group(1).lower() not in SAFE_HOME_USERS:
@@ -350,19 +401,17 @@ def cmd_share(args) -> int:
     ignore_file = src / ".hatchignore"
     if ignore_file.exists():
         extra = {l.strip() for l in ignore_file.read_text().splitlines() if l.strip() and not l.startswith("#")}
-    owner = read_owner(home)
-    swaps = [(str(home), DEFAULT_HOME)]
-    for key in ("name", "address"):
-        if owner[key] and owner[key] != "the owner":
-            swaps.append((owner[key], "the owner"))
     out.mkdir(parents=True, exist_ok=True)
     for path in sorted(src.rglob("*")):
         if share_ignored(path, src, extra):
             continue
         dest = out / path.relative_to(src)
         if path.is_symlink():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.symlink_to(os.readlink(path))
+            if path.name == "CLAUDE.md" and os.readlink(path) == "AGENTS.md":
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.symlink_to("AGENTS.md")
+            else:
+                print(f"⚠️ skipped symlink {path.relative_to(src)} (only CLAUDE.md -> AGENTS.md is shared)")
         elif path.is_dir():
             dest.mkdir(parents=True, exist_ok=True)
         else:
@@ -372,19 +421,17 @@ def cmd_share(args) -> int:
             except UnicodeDecodeError:
                 shutil.copy2(path, dest)
                 continue
-            for old, new in swaps:
-                text = text.replace(old, new)
-            dest.write_text(text)
+            dest.write_text(swap_owner(text, home))
     name = bot["name"]
     prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
               f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
     if not (out / "README.md").exists():
-        (out / "README.md").write_text(
+        (out / "README.md").write_text(swap_owner(
             f"# {name}\n\n{bot.get('askFor') or ''}\n\n"
             f"## Set it up in T3 Code\n\n[Open in T3 Code]({prompt_link(args.repo, prompt)}): T3 Code clones this "
             "repo and opens a ready prompt. Press Send.\n\n"
-            "Made with [Hatch](https://github.com/glncy/t3-hatch).\n"
-        )
+            "Made with [Hatch](https://github.com/glncy/t3-hatch).\n", home
+        ))
     findings = scan(out, private_terms(args.terms), honor_ignore=False)
     if findings:
         print("\n".join(f"⛔ {f}" for f in findings))
@@ -493,6 +540,14 @@ def cmd_check_update(args) -> int:
 
 
 def cmd_update(args) -> int:
+    try:
+        return _update()
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        print(f"⛔ update failed: {getattr(exc, 'stderr', '') or exc}")
+        return 1
+
+
+def _update() -> int:
     if git(HATCH_DIR, "status", "--porcelain").stdout.strip():
         print("⛔ the Hatch folder has local changes; move them to the bots home or a pull request first")
         return 1

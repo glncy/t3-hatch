@@ -9,7 +9,9 @@ Turns one of the owner's bots into a public-safe repo that anyone can set up fro
    - replaces the owner's name and bots-home paths with neutral words;
    - starts a fresh git history (one commit), so nothing from the private history goes public;
    - writes a README with the one-click T3 Code link;
-   - runs the private-data scan and, if installed, `gitleaks`. A finding blocks the share.
+   - refuses symlinks other than `CLAUDE.md -> AGENTS.md`;
+   - runs the private-data scan (including the owner's names) and `gitleaks`. A finding, or `gitleaks` not being
+     installed, blocks the share.
 3. Show the owner the file list and any scan findings. Read every file yourself before calling it clean: the scan
    catches patterns, not meaning.
 4. **Publishing needs the owner's yes.** On yes: `gh repo create <owner>/<name> --<public|private> --source

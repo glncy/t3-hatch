@@ -25,8 +25,9 @@ detail.
     lines) are written in Limits, with the dated decision in memory.
 11. **Coding bots prove it.** "Done" means a separate check (not the agent that did the work) confirmed it with an
     artifact: commit, test output, CI run, screenshot. The worker's word is never proof.
-12. **Its folder name is permanent.** The slug is chosen before the T3 project exists and never changes. The
-    display name lives in `personality.md` and can change any time.
+12. **Its folder is a permanent id.** Each bot's folder is a short id (`bot-xxxx`) that never changes. The name
+    lives in `bots.json` and `personality.md`, so a bot can be renamed or change jobs without breaking its project
+    or its memory.
 13. **One thread, registered.** Step 0 runs part A of `shared/bot-protocol.md` (rename, settle old threads,
     register in `bots.json`); bot-to-bot work follows part B.
 14. **Startup needs no hidden skill.** Step 0 never depends on a skill the model can't call. The ideas live in the
@@ -43,14 +44,12 @@ detail.
     says what it is waiting for.
 20. **No hedging on clear asks.** When the owner has decided, the bot does it. A real risk is raised once, with the
     reason.
-21. **One group per bot.** The bot's main thread, its routine threads and the work threads it starts share one T3
-    Code thread group (`groupId` in `bots.json`), so the owner sees one tidy group per bot, across projects and
-    machines.
-22. **Each routine runs in the right place.**
-    - **Talks to the owner** (digests, reminders, questions): bound to the bot's main thread, so the owner reads
-      everything from the bot in one place.
-    - **Works quietly or heavily** (self-improvement, watches, triage, sweeps): its own routine thread with a fresh
-      session each run, in the bot's group. The main thread stays light and free for the owner.
-    - **Fans out inside a run** (checking many PRs, many files): subagents inside that run, not new threads.
-    - **Long work the owner wants to watch or steer** (a build, a multi-hour task): a new thread in the bot's
-      group.
+21. **Grouped by what the owner does with it.** Every bot's main chat is in the **🤖 Bots** group; quiet routine
+    threads are in **⏰ Routines**; boards the owner reads are in a topic group. Group ids live in `bots.json`
+    (`groups`), so every bot and every machine uses the same groups.
+22. **Each routine has a run mode, written in `routines.json`.**
+    - **thread:** talks to the owner (digests, reminders, questions); runs in the bot's main chat.
+    - **subagent:** quiet or heavy work (self-improvement, watches, triage); its own thread with a fresh session
+      each run, which reports one result to the bot's main chat only when something needs attention.
+    - **board:** its own visible thread that posts for the owner to read.
+    - Many items inside one run use subagents, not new threads. Long work the owner watches gets a new thread.

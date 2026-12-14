@@ -55,7 +55,7 @@ class HatchTest(unittest.TestCase):
 
     def test_new_bot_fills_template_and_doctor_passes(self):
         self.init()
-        code, out = run("new-bot", "sage", "--name", "Sage", "--emoji", "🌿", "--job", "personal chief of staff")
+        code, out = run("new-bot", "--id", "sage", "--name", "Sage", "--emoji", "🌿", "--job", "personal chief of staff")
         self.assertEqual(code, 0, out)
         bot = self.home / "sage"
         text = (bot / "AGENTS.md").read_text()
@@ -66,18 +66,17 @@ class HatchTest(unittest.TestCase):
         code, out = run("doctor", "sage")
         self.assertEqual(code, 0, out)
         self.assertIn("⚠️ Sage: T3 project registered", out)
-        self.assertIn("⚠️ Sage: thread group set", out)
 
     def test_new_bot_rejects_bad_or_duplicate_slugs(self):
         self.init()
-        self.assertEqual(run("new-bot", "Bad Slug", "--name", "x", "--job", "y")[0], 1)
-        self.assertEqual(run("new-bot", "hatch", "--name", "x", "--job", "y")[0], 1)
-        self.assertEqual(run("new-bot", "tally", "--name", "Tally", "--job", "triage")[0], 0)
-        self.assertEqual(run("new-bot", "tally", "--name", "Tally", "--job", "triage")[0], 1)
+        self.assertEqual(run("new-bot", "--id", "Bad Slug", "--name", "x", "--job", "y")[0], 1)
+        self.assertEqual(run("new-bot", "--id", "hatch", "--name", "x", "--job", "y")[0], 1)
+        self.assertEqual(run("new-bot", "--id", "tally", "--name", "Tally", "--job", "triage")[0], 0)
+        self.assertEqual(run("new-bot", "--id", "tally", "--name", "Tally", "--job", "triage")[0], 1)
 
     def test_doctor_catches_broken_bot(self):
         self.init()
-        run("new-bot", "emi", "--name", "Emi", "--job", "work assistant")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work assistant")
         (self.home / "emi" / "CLAUDE.md").unlink()
         (self.home / "emi" / "AGENTS.md").write_text("no protocol {{job}}")
         code, out = run("doctor", "emi")
@@ -88,7 +87,7 @@ class HatchTest(unittest.TestCase):
 
     def test_doctor_flags_two_primaries(self):
         self.init()
-        run("new-bot", "emi", "--name", "Emi", "--job", "work")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work")
         reg = json.loads((self.home / "bots.json").read_text())
         reg["bots"][1]["role"] = "primary"
         (self.home / "bots.json").write_text(json.dumps(reg))
@@ -117,7 +116,7 @@ class HatchTest(unittest.TestCase):
 
     def test_share_strips_state_and_owner_and_starts_fresh_history(self):
         self.init()
-        run("new-bot", "sage", "--name", "Sage", "--job", "personal chief of staff", "--delegates")
+        run("new-bot", "--id", "sage", "--name", "Sage", "--job", "personal chief of staff", "--delegates")
         bot = self.home / "sage"
         (bot / "notes.md").write_text("private notes")
         (bot / "memory" / "secret.md").write_text("private memory")
@@ -144,7 +143,7 @@ class HatchTest(unittest.TestCase):
     def test_share_blocks_on_private_term(self):
         self.init()
         (self.home / "hatch" / "private-terms.txt").write_text("AcmeCorp\n")
-        run("new-bot", "emi", "--name", "Emi", "--job", "work assistant")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work assistant")
         (self.home / "emi" / "rules.md").write_text("Handles AcmeCorp tickets.\n")
         out_dir = Path(self.tmp.name) / "share"
         code, out = run("share", "emi", "--repo", "someone/emi", "--out", str(out_dir))
@@ -165,7 +164,7 @@ class HatchTest(unittest.TestCase):
 
     def test_dashboard_builds_page(self):
         self.init()
-        run("new-bot", "emi", "--name", "Emi <x>", "--job", "work", "--delegates")
+        run("new-bot", "--id", "emi", "--name", "Emi <x>", "--job", "work", "--delegates")
         log = self.home / "emi" / "flight-log.md"
         log.write_text(log.read_text() + "| ⛔ | PRs | review stuck | link | | | | |\n")
         code, out = run("dashboard")
@@ -182,7 +181,7 @@ class HatchTest(unittest.TestCase):
 
     def test_share_refuses_foreign_symlinks(self):
         self.init()
-        run("new-bot", "sage", "--name", "Sage", "--job", "chief of staff")
+        run("new-bot", "--id", "sage", "--name", "Sage", "--job", "chief of staff")
         (self.home / "sage" / "ref.md").symlink_to("/etc/hostname")
         out_dir = Path(self.tmp.name) / "share"
         code, out = run("share", "sage", "--repo", "someone/sage", "--out", str(out_dir))
@@ -203,7 +202,7 @@ class HatchTest(unittest.TestCase):
     def test_owner_swap_uses_whole_words_and_covers_readme(self):
         code, out = run("init", "--name", "Sam Rivers", "--address", "Sam")
         self.assertEqual(code, 0, out)
-        run("new-bot", "scout", "--name", "Scout", "--job", "scout", "--ask-for", "Ask SAM about samples")
+        run("new-bot", "--id", "scout", "--name", "Scout", "--job", "scout", "--ask-for", "Ask SAM about samples")
         (self.home / "scout" / "notes2.md").write_text("Sample tracker for sam and Rivers.\n")
         out_dir = Path(self.tmp.name) / "share"
         code, out = run("share", "scout", "--repo", "someone/scout", "--out", str(out_dir))
@@ -226,7 +225,7 @@ class HatchTest(unittest.TestCase):
     def test_reserved_and_newline_slugs_refused(self):
         self.init()
         for slug in ("dashboard", "shared", "memory", "ab\n"):
-            self.assertEqual(run("new-bot", slug, "--name", "x", "--job", "y")[0], 1, slug)
+            self.assertEqual(run("new-bot", "--id", slug, "--name", "x", "--job", "y")[0], 1, slug)
 
     def test_adopt_refuses_symlinked_agents(self):
         self.init()
@@ -255,9 +254,50 @@ class HatchTest(unittest.TestCase):
 
     def test_doctor_counts_every_todo(self):
         self.init()
-        run("new-bot", "chief", "--name", "Chief", "--job", "chief of staff")
+        run("new-bot", "--id", "chief", "--name", "Chief", "--job", "chief of staff")
         code, out = run("doctor", "chief")
         self.assertIn("(8 left)", out)
+
+    def test_new_bot_gets_generated_permanent_id(self):
+        self.init()
+        code, out = run("new-bot", "--name", "Sage", "--emoji", "🌿", "--job", "personal chief of staff")
+        self.assertEqual(code, 0, out)
+        reg = json.loads((self.home / "bots.json").read_text())
+        bot = reg["bots"][-1]
+        self.assertRegex(bot["id"], r"^bot-[a-z2-9]{4}$")
+        self.assertEqual(bot["folder"], bot["id"])
+        self.assertTrue((self.home / bot["id"] / "README.md").read_text().startswith("# 🌿 Sage"))
+        code, out = run("doctor", "sage")
+        self.assertIn("Sage: personality.md", out, "doctor finds a bot by name")
+        self.assertIn("✅ bot ids are unique", out)
+
+    def test_init_specialist_keeps_existing_front_door(self):
+        code, out = run("init", "--name", "x", "--specialist")
+        self.assertEqual(code, 0, out)
+        reg = json.loads((self.home / "bots.json").read_text())
+        self.assertEqual(reg["bots"][0]["role"], "specialist")
+        self.assertEqual(reg["bots"][0]["id"], "hatch")
+
+    def test_find_bot_by_alias(self):
+        self.init()
+        run("new-bot", "--id", "bot-abcd", "--name", "Sage", "--job", "chief of staff")
+        reg = json.loads((self.home / "bots.json").read_text())
+        reg["bots"][-1]["aliases"] = ["glncy-chief-of-staff"]
+        (self.home / "bots.json").write_text(json.dumps(reg))
+        self.assertEqual(hatch.find_bot(reg, "GLNCY-chief-of-staff")["id"], "bot-abcd")
+
+    def test_preflight_passes_here(self):
+        code, out = run("preflight")
+        self.assertIn("Python", out)
+        self.assertNotIn("⛔", out)
+
+    def test_doctor_checks_routine_modes(self):
+        self.init()
+        run("new-bot", "--id", "bot-aaaa", "--name", "Sage", "--job", "chief of staff")
+        (self.home / "bot-aaaa" / "routines.json").write_text(json.dumps({"routines": [
+            {"name": "digest", "mode": "thread"}, {"name": "odd", "mode": "cron"}]}))
+        code, out = run("doctor", "bot-aaaa")
+        self.assertIn("⛔ Sage: routines.json modes valid (odd)", out)
 
 
 if __name__ == "__main__":

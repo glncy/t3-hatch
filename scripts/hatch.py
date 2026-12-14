@@ -6,6 +6,7 @@ Standard library only. Run `python3 scripts/hatch.py --help`.
 from __future__ import annotations
 
 import argparse
+import secrets
 import html
 import json
 import os
@@ -42,6 +43,33 @@ def bots_home() -> Path:
     if pointer.exists() and pointer.read_text().strip():
         return Path(pointer.read_text().strip())
     return Path(os.path.expanduser(DEFAULT_HOME))
+
+
+ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes (0/o, 1/l/i)
+
+
+def new_id(reg: dict) -> str:
+    """A short permanent bot id such as bot-k7m2. It names the folder and never changes."""
+    taken = {b.get("id") for b in reg["bots"]} | {b.get("folder") for b in reg["bots"]}
+    while True:
+        bot_id = "bot-" + "".join(secrets.choice(ID_ALPHABET) for _ in range(4))
+        if bot_id not in taken:
+            return bot_id
+
+
+def find_bot(reg: dict, key: str) -> dict | None:
+    """Look a bot up by id, folder or name (any case)."""
+    k = key.strip().lower()
+    for b in reg["bots"]:
+        if k in {str(b.get("id", "")).lower(), str(b.get("folder", "")).lower(), str(b.get("name", "")).lower()}:
+            return b
+        if k in [a.lower() for a in b.get("aliases", [])]:
+            return b
+    return None
+
+
+def bot_readme(name: str, emoji: str, job: str) -> str:
+    return f"# {emoji} {name}\n\n{job}. Folder names are permanent ids; the name lives in `personality.md`.\n"
 
 
 def valid_slug(slug: str) -> bool:
@@ -131,6 +159,35 @@ def prompt_link(repo: str, prompt: str) -> str:
 
 # ---------------------------------------------------------------- commands
 
+def cmd_preflight(args) -> int:
+    """Prerequisite checks before setup. ⛔ blocks setup; ⚠️ only limits some features."""
+    lines: list[tuple[str, str]] = []
+    ok_py = sys.version_info >= (3, 10)
+    lines.append(("✅" if ok_py else "⛔", f"Python {sys.version.split()[0]} (needs 3.10+)"))
+    lines.append(("✅" if shutil.which("git") else "⛔", "git installed"))
+    if shutil.which("git"):
+        email = subprocess.run(["git", "config", "user.email"], capture_output=True, text=True).stdout.strip()
+        lines.append(("✅" if email else "⚠️", "git identity set" + ("" if email else " (Hatch will commit as 'Hatch')")))
+    gh = shutil.which("gh")
+    if gh:
+        authed = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True).returncode == 0
+        lines.append(("✅" if authed else "⚠️", "GitHub CLI signed in" + ("" if authed else ": run `gh auth login` to share bots")))
+    else:
+        lines.append(("⚠️", "GitHub CLI (gh) missing: needed only to share bots and send Hatch improvements"))
+    lines.append(("✅" if shutil.which("gitleaks") else "⚠️",
+                  "gitleaks installed" + ("" if shutil.which("gitleaks") else ": needed only to share bots")))
+    home = bots_home()
+    parent = home if home.exists() else home.parent
+    while not parent.exists():
+        parent = parent.parent
+    lines.append(("✅" if os.access(parent, os.W_OK) else "⛔", f"bots home location writable ({home})"))
+    if registry_path(home).exists():
+        lines.append(("⚠️", "a bots home already exists here: setup will reuse it, not overwrite it"))
+    for mark, text in lines:
+        print(f"{mark} {text}")
+    return 1 if any(m == "⛔" for m, _ in lines) else 0
+
+
 def cmd_home(args) -> int:
     home = bots_home()
     if registry_path(home).exists():
@@ -168,7 +225,8 @@ def cmd_init(args) -> int:
         "_about": "Directory of bots. role is \"primary\" (exactly one) or \"specialist\". "
                   "Each bot updates only its own threadId/threadUpdated. Folder names are permanent.",
         "bots": [{
-            "name": "Hatch", "role": "primary", "folder": "hatch", "path": str(HATCH_DIR),
+            "id": "hatch", "name": "Hatch", "role": "specialist" if args.specialist else "primary",
+            "folder": "hatch", "path": str(HATCH_DIR),
             "projectId": None, "threadId": None, "threadUpdated": None,
             "askFor": "Designing a new bot, a checkup, sharing a bot, the bot dashboard",
         }],
@@ -185,16 +243,14 @@ def cmd_init(args) -> int:
 
 def cmd_new_bot(args) -> int:
     home = bots_home()
-    if not valid_slug(args.slug):
-        print(f"⛔ slug must be 2–41 lowercase letters, digits or dashes, and not one of {sorted(RESERVED_SLUGS)}")
-        return 1
-    target = home / args.slug
-    if target.exists():
-        print(f"⛔ {target} already exists")
-        return 1
     reg = load_registry(home)
-    if any(b["folder"] == args.slug for b in reg["bots"]):
-        print(f"⛔ a bot with folder '{args.slug}' is already registered")
+    if args.id and not valid_slug(args.id):
+        print(f"⛔ id must be 2–41 lowercase letters, digits or dashes, and not one of {sorted(RESERVED_SLUGS)}")
+        return 1
+    bot_id = args.id or new_id(reg)
+    target = home / bot_id
+    if target.exists() or find_bot(reg, bot_id):
+        print(f"⛔ '{bot_id}' is already taken")
         return 1
     owner = read_owner(home)
     values = {"name": args.name, "emoji": args.emoji, "job": args.job, "owner": owner["address"],
@@ -210,13 +266,14 @@ def cmd_new_bot(args) -> int:
         f"- {date.today().isoformat()}: created by Hatch.\n"
     )
     (target / "CLAUDE.md").symlink_to("AGENTS.md")
+    (target / "README.md").write_text(bot_readme(args.name, args.emoji, args.job))
     reg["bots"].append({
-        "name": args.name, "role": "specialist", "folder": args.slug, "projectId": None,
+        "id": bot_id, "name": args.name, "role": "specialist", "folder": bot_id, "projectId": None,
         "threadId": None, "threadUpdated": None, "askFor": args.ask_for or args.job,
     })
     save_registry(home, reg)
     git_commit(home, f"Hatch {args.name}")
-    print(f"✅ {args.name} hatched at {target}")
+    print(f"✅ {args.name} hatched at {target} (id {bot_id})")
     return 0
 
 
@@ -231,12 +288,12 @@ def cmd_adopt(args) -> int:
     if agents.is_symlink() or agents.resolve().parent != src:
         print("⛔ AGENTS.md must be a regular file inside the folder")
         return 1
-    slug = args.slug or src.name
-    if not valid_slug(slug):
-        print("⛔ pass --slug: lowercase letters, digits or dashes")
-        return 1
     reg = load_registry(home)
-    if any(b["folder"] == slug for b in reg["bots"]):
+    slug = args.slug or new_id(reg)
+    if not valid_slug(slug):
+        print("⛔ the id must be lowercase letters, digits or dashes")
+        return 1
+    if find_bot(reg, slug):
         print(f"⛔ '{slug}' is already registered")
         return 1
     default = DEFAULT_HOME
@@ -245,7 +302,7 @@ def cmd_adopt(args) -> int:
             p = src / name
             p.write_text(p.read_text().replace(default, str(home)))
     reg["bots"].append({
-        "name": args.name or slug, "role": "specialist", "folder": slug, "path": str(src),
+        "id": slug, "name": args.name or slug, "role": "specialist", "folder": slug, "path": str(src),
         "projectId": None, "threadId": None, "threadUpdated": None, "askFor": args.ask_for or "",
     })
     save_registry(home, reg)
@@ -270,10 +327,13 @@ def cmd_doctor(args) -> int:
     lines.append(("✅" if len(primaries) == 1 else "⛔", f"exactly one primary ({len(primaries)} found)"))
     lines.append(("✅" if (home / "shared" / "bot-protocol.md").exists() else "⛔", "shared/bot-protocol.md"))
     lines.append(("✅" if (home / "owner.md").exists() else "⛔", "owner.md"))
-    selected = [b for b in bots if not args.slug or b["folder"] == args.slug]
+    found = find_bot(reg, args.slug) if args.slug else None
+    selected = [found] if found else ([] if args.slug else bots)
     if args.slug and not selected:
-        print(f"⛔ no bot with folder '{args.slug}'")
+        print(f"⛔ no bot '{args.slug}'")
         return 1
+    ids = [b.get("id") or b.get("folder") for b in bots]
+    lines.append(("✅" if len(ids) == len(set(ids)) else "⛔", "bot ids are unique"))
     for bot in selected:
         name, d = bot["name"], bot_dir(home, bot)
         agents = d / "AGENTS.md"
@@ -293,7 +353,14 @@ def cmd_doctor(args) -> int:
         lines.append(("✅" if not todo else "⚠️", f"{name}: no template lines left to fill" + (f" ({todo} left)" if todo else "")))
         lines.append(("✅" if bot.get("projectId") else "⚠️", f"{name}: T3 project registered"))
         lines.append(("✅" if bot.get("threadId") else "⚠️", f"{name}: thread registered"))
-        lines.append(("✅" if bot.get("groupId") else "⚠️", f"{name}: thread group set"))
+        rfile = d / "routines.json"
+        if rfile.exists():
+            try:
+                routines = json.loads(rfile.read_text()).get("routines", [])
+                bad = [r.get("name", "?") for r in routines if r.get("mode") not in ("thread", "subagent", "board")]
+                lines.append(("✅" if not bad else "⛔", f"{name}: routines.json modes valid" + (f" ({', '.join(bad)})" if bad else "")))
+            except json.JSONDecodeError:
+                lines.append(("⛔", f"{name}: routines.json is not valid JSON"))
     for mark, text in lines:
         print(f"{mark} {text}")
     return 1 if any(m == "⛔" for m, _ in lines) else 0
@@ -389,9 +456,9 @@ def share_ignored(path: Path, root: Path, extra: set[str]) -> bool:
 def cmd_share(args) -> int:
     home = bots_home()
     reg = load_registry(home)
-    bot = next((b for b in reg["bots"] if b["folder"] == args.slug), None)
+    bot = find_bot(reg, args.slug)
     if not bot:
-        print(f"⛔ no bot with folder '{args.slug}'")
+        print(f"⛔ no bot '{args.slug}'")
         return 1
     src = bot_dir(home, bot)
     out = Path(os.path.expanduser(args.out)).resolve()
@@ -426,7 +493,7 @@ def cmd_share(args) -> int:
     name = bot["name"]
     prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
               f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
-    if not (out / "README.md").exists():
+    if True:  # the share README always carries the one-click link
         (out / "README.md").write_text(swap_owner(
             f"# {name}\n\n{bot.get('askFor') or ''}\n\n"
             f"## Set it up in T3 Code\n\n[Open in T3 Code]({prompt_link(args.repo, prompt)}): T3 Code clones this "
@@ -572,6 +639,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("home", help="show the bots home and whether it is set up").set_defaults(fn=cmd_home)
+    sub.add_parser("preflight", help="prerequisite checks before setup").set_defaults(fn=cmd_preflight)
 
     s = sub.add_parser("init", help="create the bots home (first run)")
     s.add_argument("--name", required=True)
@@ -579,10 +647,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--language", default="English")
     s.add_argument("--tz", default="")
     s.add_argument("--home", help=f"bots home (default: $HATCH_HOME or {DEFAULT_HOME})")
+    s.add_argument("--specialist", action="store_true",
+                   help="the owner already has a front-door bot; Hatch is not the primary")
     s.set_defaults(fn=cmd_init)
 
-    s = sub.add_parser("new-bot", help="build a new bot folder from the template")
-    s.add_argument("slug")
+    s = sub.add_parser("new-bot", help="build a new bot folder (named by a permanent id) from the template")
+    s.add_argument("--id", help="use this id instead of a generated one (rare)")
     s.add_argument("--name", required=True)
     s.add_argument("--emoji", default="🤖")
     s.add_argument("--job", required=True, help="one line, e.g. 'personal chief of staff'")
@@ -592,13 +662,13 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("adopt", help="register a bot folder cloned from a shared repo")
     s.add_argument("path")
-    s.add_argument("--slug")
+    s.add_argument("--slug", "--id", dest="slug", help="id to register it under (default: a new one)")
     s.add_argument("--name")
     s.add_argument("--ask-for")
     s.set_defaults(fn=cmd_adopt)
 
-    s = sub.add_parser("doctor", help="structural checks for all bots, or one")
-    s.add_argument("slug", nargs="?")
+    s = sub.add_parser("doctor", help="structural checks for all bots, or one (id, folder or name)")
+    s.add_argument("slug", nargs="?", metavar="bot")
     s.set_defaults(fn=cmd_doctor)
 
     s = sub.add_parser("scan", help="private-data and secret scan; prints 'clean' or findings")
@@ -608,7 +678,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_scan)
 
     s = sub.add_parser("share", help="make a public-safe copy of a bot with fresh history")
-    s.add_argument("slug")
+    s.add_argument("slug", metavar="bot", help="id, folder or name")
     s.add_argument("--repo", required=True, help="<owner>/<name> on GitHub")
     s.add_argument("--out", required=True)
     s.add_argument("--terms", help="extra private-terms file")

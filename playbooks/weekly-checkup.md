@@ -11,8 +11,9 @@ otherwise end with an empty reply.**
    `shared/bot-protocol.md`.
 4. **Cost:** list every routine (`list_scheduled_tasks`). Flag routines that posted nothing new on most of their
    last runs, run more often than needed, or use a heavier model than the job needs. Suggest the cheaper setting.
-   Also flag routines in the wrong place (rubric point 22): a quiet routine bound to the main thread, or a routine
-   thread outside its bot's group. Ungrouped threads that belong to a bot get grouped (tidy only, no yes needed).
+   Also compare each bot's live schedules with its `routines.json` (rubric points 21–22): a missing or extra
+   schedule, a routine running in the wrong mode, or a thread outside its group (🤖 Bots, ⏰ Routines, or its
+   board's group). Ungrouped threads that belong to a bot get grouped (tidy only, no yes needed).
 5. **Update check:** `hatch check-update`. If a new version exists, include one line: what changed, and "update
    Hatch?" (see `update.md`). Never update without the owner's yes.
 6. **Report** (only if 1–5 found something), at most 10 lines:

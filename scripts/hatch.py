@@ -375,10 +375,10 @@ def cmd_share(args) -> int:
             for old, new in swaps:
                 text = text.replace(old, new)
             dest.write_text(text)
+    name = bot["name"]
+    prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
+              f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
     if not (out / "README.md").exists():
-        name = bot["name"]
-        prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
-                  f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
         (out / "README.md").write_text(
             f"# {name}\n\n{bot.get('askFor') or ''}\n\n"
             f"## Set it up in T3 Code\n\n[Open in T3 Code]({prompt_link(args.repo, prompt)}): T3 Code clones this "
@@ -393,7 +393,7 @@ def cmd_share(args) -> int:
     git(out, "init", "-q", "-b", "main")
     git_commit(out, f"{bot['name']}: first public version")
     print(f"✅ share copy ready at {out} (fresh history, scan clean)")
-    print(f"link: {prompt_link(args.repo, 'Set up this bot (see README).')}")
+    print(f"link: {prompt_link(args.repo, prompt)}")
     return 0
 
 

@@ -1,0 +1,185 @@
+"""End-to-end tests for scripts/hatch.py, run against a temporary bots home."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import hatch  # noqa: E402
+
+
+def run(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = hatch.main(list(argv))
+    return code, out.getvalue()
+
+
+class HatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name) / "bots"
+        os.environ["HATCH_HOME"] = str(self.home)
+
+    def tearDown(self):
+        os.environ.pop("HATCH_HOME", None)
+        self.tmp.cleanup()
+
+    def init(self):
+        code, out = run("init", "--name", "Robin Example", "--address", "Robin", "--tz", "UTC")
+        self.assertEqual(code, 0, out)
+
+    def test_home_before_and_after_init(self):
+        self.assertEqual(run("home")[0], 1)
+        self.init()
+        code, out = run("home")
+        self.assertEqual(code, 0)
+        self.assertIn("set up", out)
+
+    def test_init_creates_home_and_registers_hatch(self):
+        self.init()
+        reg = json.loads((self.home / "bots.json").read_text())
+        self.assertEqual(reg["bots"][0]["name"], "Hatch")
+        self.assertEqual(reg["bots"][0]["role"], "primary")
+        self.assertIn("Robin", (self.home / "owner.md").read_text())
+        self.assertTrue((self.home / "shared" / "bot-protocol.md").exists())
+        log = subprocess.run(["git", "log", "--oneline"], cwd=self.home, capture_output=True, text=True).stdout
+        self.assertIn("Set up Hatch", log)
+        self.assertEqual(run("init", "--name", "x")[0], 1, "second init must refuse")
+
+    def test_new_bot_fills_template_and_doctor_passes(self):
+        self.init()
+        code, out = run("new-bot", "sage", "--name", "Sage", "--emoji", "🌿", "--job", "personal chief of staff")
+        self.assertEqual(code, 0, out)
+        bot = self.home / "sage"
+        text = (bot / "AGENTS.md").read_text()
+        self.assertIn("You are Sage, Robin's personal chief of staff", text)
+        self.assertNotRegex(text, r"\{\{")
+        self.assertTrue((bot / "CLAUDE.md").is_symlink())
+        self.assertIn(str(self.home), text)
+        code, out = run("doctor", "sage")
+        self.assertEqual(code, 0, out)
+        self.assertIn("⚠️ Sage: T3 project registered", out)
+        self.assertIn("⚠️ Sage: thread group set", out)
+
+    def test_new_bot_rejects_bad_or_duplicate_slugs(self):
+        self.init()
+        self.assertEqual(run("new-bot", "Bad Slug", "--name", "x", "--job", "y")[0], 1)
+        self.assertEqual(run("new-bot", "hatch", "--name", "x", "--job", "y")[0], 1)
+        self.assertEqual(run("new-bot", "tally", "--name", "Tally", "--job", "triage")[0], 0)
+        self.assertEqual(run("new-bot", "tally", "--name", "Tally", "--job", "triage")[0], 1)
+
+    def test_doctor_catches_broken_bot(self):
+        self.init()
+        run("new-bot", "emi", "--name", "Emi", "--job", "work assistant")
+        (self.home / "emi" / "CLAUDE.md").unlink()
+        (self.home / "emi" / "AGENTS.md").write_text("no protocol {{job}}")
+        code, out = run("doctor", "emi")
+        self.assertEqual(code, 1)
+        self.assertIn("⛔ Emi: CLAUDE.md links to AGENTS.md", out)
+        self.assertIn("⛔ Emi: step 0 runs bot-protocol part A", out)
+        self.assertIn("⛔ Emi: no unfilled placeholders", out)
+
+    def test_doctor_flags_two_primaries(self):
+        self.init()
+        run("new-bot", "emi", "--name", "Emi", "--job", "work")
+        reg = json.loads((self.home / "bots.json").read_text())
+        reg["bots"][1]["role"] = "primary"
+        (self.home / "bots.json").write_text(json.dumps(reg))
+        code, out = run("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("⛔ exactly one primary (2 found)", out)
+
+    def test_scan_finds_private_data(self):
+        self.init()
+        (self.home / "hatch" / "private-terms.txt").write_text("# terms\nAcmeCorp\n")
+        target = Path(self.tmp.name) / "repo"
+        target.mkdir()
+        (target / "a.md").write_text(
+            "works at acmecorp\npath /home/robin/x\nmail robin@acme.io\nhost 10.1.2.3\n"  # hatch-scan: ignore
+            "ok /home/user/x and 127.0.0.1 and a@example.com\n"
+        )
+        code, out = run("scan", str(target), "--allow-no-gitleaks")
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'AcmeCorp'", out)
+        self.assertIn("home-folder path '/home/robin'", out)  # hatch-scan: ignore
+        self.assertIn("email 'robin@acme.io'", out)  # hatch-scan: ignore
+        self.assertIn("IP address '10.1.2.3'", out)  # hatch-scan: ignore
+        self.assertNotIn("/home/user", out)
+        self.assertNotIn("127.0.0.1", out)
+        self.assertNotIn("example.com", out)
+
+    def test_share_strips_state_and_owner_and_starts_fresh_history(self):
+        self.init()
+        run("new-bot", "sage", "--name", "Sage", "--job", "personal chief of staff", "--delegates")
+        bot = self.home / "sage"
+        (bot / "notes.md").write_text("private notes")
+        (bot / "memory" / "secret.md").write_text("private memory")
+        (bot / ".env").write_text("TOKEN=x")
+        (bot / "playbook.md").write_text("Robin Example likes short answers.\n")
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "sage", "--repo", "someone/sage-bot", "--out", str(out_dir))
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        names = {p.name for p in out_dir.rglob("*") if ".git" not in p.parts}
+        for gone in ("notes.md", "flight-log.md", "memory", ".env", "secret.md"):
+            self.assertNotIn(gone, names)
+        self.assertIn("AGENTS.md", names)
+        self.assertTrue((out_dir / "CLAUDE.md").is_symlink())
+        agents = (out_dir / "AGENTS.md").read_text()
+        self.assertNotIn("Robin", agents)
+        self.assertNotIn(str(self.home), agents)
+        self.assertIn("the owner likes short answers", (out_dir / "playbook.md").read_text())
+        self.assertIn("app.t3.codes/new?repo=someone/sage-bot", (out_dir / "README.md").read_text())
+        log = subprocess.run(["git", "log", "--oneline"], cwd=out_dir, capture_output=True, text=True).stdout
+        self.assertEqual(len(log.strip().splitlines()), 1)
+
+    def test_share_blocks_on_private_term(self):
+        self.init()
+        (self.home / "hatch" / "private-terms.txt").write_text("AcmeCorp\n")
+        run("new-bot", "emi", "--name", "Emi", "--job", "work assistant")
+        (self.home / "emi" / "rules.md").write_text("Handles AcmeCorp tickets.\n")
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "emi", "--repo", "someone/emi", "--out", str(out_dir))
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'AcmeCorp'", out)
+        self.assertFalse((out_dir / ".git").exists(), "nothing committed on a finding")
+
+    def test_adopt_registers_shared_bot(self):
+        self.init()
+        src = Path(self.tmp.name) / "cloned-bot"
+        src.mkdir()
+        (src / "AGENTS.md").write_text("Read `~/.t3/projects/t3-hatch-bots/shared/bot-protocol.md` part A.\n")
+        code, out = run("adopt", str(src), "--slug", "scout", "--name", "Scout")
+        self.assertEqual(code, 0, out)
+        self.assertIn(str(self.home), (src / "AGENTS.md").read_text())
+        reg = json.loads((self.home / "bots.json").read_text())
+        self.assertEqual(reg["bots"][-1]["folder"], "scout")
+
+    def test_dashboard_builds_page(self):
+        self.init()
+        run("new-bot", "emi", "--name", "Emi <x>", "--job", "work", "--delegates")
+        log = self.home / "emi" / "flight-log.md"
+        log.write_text(log.read_text() + "| ⛔ | PRs | review stuck | link | | | | |\n")
+        code, out = run("dashboard")
+        self.assertEqual(code, 0, out)
+        page = (self.home / "dashboard" / "index.html").read_text()
+        self.assertIn("Emi &lt;x&gt;", page)
+        self.assertIn("review stuck", page)
+        self.assertIn("prefers-color-scheme:dark", page)
+
+    def test_link_format(self):
+        code, out = run("link", "--repo", "glncy/t3-hatch", "--prompt", "Hi! read AGENTS.md")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "https://app.t3.codes/new?repo=glncy/t3-hatch&prompt=Hi%21%20read%20AGENTS.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

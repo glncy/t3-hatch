@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Hatch helper: deterministic steps for Hatch, the T3 Code bot maker.
+
+Standard library only. Run `python3 scripts/hatch.py --help`.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from datetime import date
+from pathlib import Path
+
+HATCH_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_HOME = "~/.t3/projects/t3-hatch-bots"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+PLACEHOLDER_RE = re.compile(r"\{\{[a-z_]+\}\}")
+
+# Files and folders that hold a bot's live state or private data. Never shared.
+SHARE_EXCLUDE_NAMES = {
+    ".git", "__pycache__", ".tmp", "memory", "logs", "dashboard",
+    "flight-log.md", "notes.md", "routing.md", ".mcp.json", "settings.local.json",
+}
+SHARE_EXCLUDE_SUFFIXES = (".log", ".jsonl", ".sqlite", ".db")
+
+
+# ---------------------------------------------------------------- basics
+
+def bots_home() -> Path:
+    return Path(os.path.expanduser(os.environ.get("HATCH_HOME") or DEFAULT_HOME))
+
+
+def registry_path(home: Path) -> Path:
+    return home / "bots.json"
+
+
+def load_registry(home: Path) -> dict:
+    return json.loads(registry_path(home).read_text())
+
+
+def save_registry(home: Path, data: dict) -> None:
+    registry_path(home).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def read_owner(home: Path) -> dict:
+    owner = {"name": "the owner", "address": "the owner", "language": "English", "tz": ""}
+    path = home / "owner.md"
+    if path.exists():
+        keys = {"Name": "name", "Address as": "address", "Language": "language", "Time zone": "tz"}
+        for line in path.read_text().splitlines():
+            m = re.match(r"^- \*\*(.+?):\*\*\s*(.*)$", line)
+            if m and m.group(1) in keys and m.group(2).strip():
+                owner[keys[m.group(1)]] = m.group(2).strip()
+    return owner
+
+
+def bot_dir(home: Path, bot: dict) -> Path:
+    if bot.get("path"):
+        return Path(os.path.expanduser(bot["path"]))
+    return home / bot["folder"]
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+
+
+def git_commit(cwd: Path, message: str) -> None:
+    """Commit everything in cwd. Uses a local identity only if none is configured."""
+    git(cwd, "add", "-A")
+    if not git(cwd, "status", "--porcelain").stdout.strip():
+        return
+    ident: list[str] = []
+    if not git(cwd, "config", "user.email", check=False).stdout.strip():
+        ident = ["-c", "user.name=Hatch", "-c", "user.email=hatch@localhost"]
+    subprocess.run(["git", *ident, "commit", "-q", "-m", message], cwd=cwd, check=True)
+
+
+def fill(text: str, values: dict) -> str:
+    for key, value in values.items():
+        text = text.replace("{{" + key + "}}", value)
+    return text
+
+
+def prompt_link(repo: str, prompt: str) -> str:
+    repo_q = urllib.parse.quote(repo, safe="/")
+    return f"https://app.t3.codes/new?repo={repo_q}&prompt={urllib.parse.quote(prompt, safe='')}"
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_home(args) -> int:
+    home = bots_home()
+    if registry_path(home).exists():
+        print(f"bots home: {home} (set up)")
+        return 0
+    print(f"bots home: {home} (not set up: run playbooks/setup.md)")
+    return 1
+
+
+def cmd_init(args) -> int:
+    home = Path(os.path.expanduser(args.home)) if args.home else bots_home()
+    if registry_path(home).exists():
+        print(f"already set up: {home}")
+        return 1
+    for sub in ("shared", "hatch"):
+        (home / sub).mkdir(parents=True, exist_ok=True)
+    today = date.today().isoformat()
+    address = args.address or args.name
+    (home / "owner.md").write_text(
+        "# Owner\n\nThe person these bots work for. Every bot reads this in step 0.\n\n"
+        f"- **Name:** {args.name}\n- **Address as:** {address}\n"
+        f"- **Language:** {args.language}\n- **Time zone:** {args.tz}\n"
+    )
+    shutil.copy(HATCH_DIR / "shared" / "bot-protocol.md", home / "shared" / "bot-protocol.md")
+    (home / "hatch" / "notes.md").write_text(
+        f"# Hatch notes\n\nDated lines: what {address} liked or rejected in bot designs.\n\n"
+        f"- {today}: Hatch set up.\n"
+    )
+    (home / "hatch" / "private-terms.txt").write_text(
+        "# Words that must never appear in anything shared or published (one per line).\n"
+        "# Company and client names, machine names, private project names. Case doesn't matter.\n"
+    )
+    (home / ".gitignore").write_text("dashboard/\n")
+    save_registry(home, {
+        "_about": "Directory of bots. role is \"primary\" (exactly one) or \"specialist\". "
+                  "Each bot updates only its own threadId/threadUpdated. Folder names are permanent.",
+        "bots": [{
+            "name": "Hatch", "role": "primary", "folder": "hatch", "path": str(HATCH_DIR),
+            "projectId": None, "threadId": None, "threadUpdated": None,
+            "askFor": "Designing a new bot, a checkup, sharing a bot, the bot dashboard",
+        }],
+    })
+    git(home, "init", "-q", "-b", "main")
+    git_commit(home, "Set up Hatch bots home")
+    print(f"✅ bots home created: {home}")
+    return 0
+
+
+def cmd_new_bot(args) -> int:
+    home = bots_home()
+    if not SLUG_RE.match(args.slug) or args.slug == "hatch":
+        print("⛔ slug must be 2–41 lowercase letters, digits or dashes (and not 'hatch')")
+        return 1
+    target = home / args.slug
+    if target.exists():
+        print(f"⛔ {target} already exists")
+        return 1
+    reg = load_registry(home)
+    if any(b["folder"] == args.slug for b in reg["bots"]):
+        print(f"⛔ a bot with folder '{args.slug}' is already registered")
+        return 1
+    owner = read_owner(home)
+    values = {"name": args.name, "emoji": args.emoji, "job": args.job, "owner": owner["address"],
+              "language": owner["language"], "home": str(home)}
+    target.mkdir(parents=True)
+    for name in ("AGENTS.md", "personality.md"):
+        (target / name).write_text(fill((HATCH_DIR / "template" / name).read_text(), values))
+    if args.delegates:
+        shutil.copy(HATCH_DIR / "template" / "flight-log.md", target / "flight-log.md")
+    (target / "memory").mkdir()
+    (target / "memory" / "index.md").write_text(
+        f"# {args.name} memory\n\nEvery page listed here with a one-line summary. Claims are dated.\n\n"
+        f"- {date.today().isoformat()}: created by Hatch.\n"
+    )
+    (target / "CLAUDE.md").symlink_to("AGENTS.md")
+    reg["bots"].append({
+        "name": args.name, "role": "specialist", "folder": args.slug, "projectId": None,
+        "threadId": None, "threadUpdated": None, "askFor": args.ask_for or args.job,
+    })
+    save_registry(home, reg)
+    git_commit(home, f"Hatch {args.name}")
+    print(f"✅ {args.name} hatched at {target}")
+    return 0
+
+
+def cmd_adopt(args) -> int:
+    """Register a bot folder that came from a shared repo."""
+    home = bots_home()
+    src = Path(os.path.expanduser(args.path)).resolve()
+    if not (src / "AGENTS.md").exists():
+        print(f"⛔ {src} has no AGENTS.md")
+        return 1
+    slug = args.slug or src.name
+    if not SLUG_RE.match(slug):
+        print("⛔ pass --slug: lowercase letters, digits or dashes")
+        return 1
+    reg = load_registry(home)
+    if any(b["folder"] == slug for b in reg["bots"]):
+        print(f"⛔ '{slug}' is already registered")
+        return 1
+    default = DEFAULT_HOME
+    if str(home) != os.path.expanduser(default):
+        for name in ("AGENTS.md",):
+            p = src / name
+            p.write_text(p.read_text().replace(default, str(home)))
+    reg["bots"].append({
+        "name": args.name or slug, "role": "specialist", "folder": slug, "path": str(src),
+        "projectId": None, "threadId": None, "threadUpdated": None, "askFor": args.ask_for or "",
+    })
+    save_registry(home, reg)
+    git_commit(home, f"Adopt {args.name or slug}")
+    print(f"✅ adopted {slug} from {src}")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    home = bots_home()
+    lines: list[tuple[str, str]] = []
+    if not registry_path(home).exists():
+        print(f"⛔ bots home not set up: {home}")
+        return 1
+    try:
+        reg = load_registry(home)
+    except json.JSONDecodeError as exc:
+        print(f"⛔ bots.json is not valid JSON: {exc}")
+        return 1
+    bots = reg.get("bots", [])
+    primaries = [b for b in bots if b.get("role") == "primary"]
+    lines.append(("✅" if len(primaries) == 1 else "⛔", f"exactly one primary ({len(primaries)} found)"))
+    lines.append(("✅" if (home / "shared" / "bot-protocol.md").exists() else "⛔", "shared/bot-protocol.md"))
+    lines.append(("✅" if (home / "owner.md").exists() else "⛔", "owner.md"))
+    selected = [b for b in bots if not args.slug or b["folder"] == args.slug]
+    if args.slug and not selected:
+        print(f"⛔ no bot with folder '{args.slug}'")
+        return 1
+    for bot in selected:
+        name, d = bot["name"], bot_dir(home, bot)
+        agents = d / "AGENTS.md"
+        if not agents.exists():
+            lines.append(("⛔", f"{name}: no AGENTS.md at {d}"))
+            continue
+        text = agents.read_text()
+        claude = d / "CLAUDE.md"
+        ok_link = claude.is_symlink() and os.readlink(claude) == "AGENTS.md"
+        lines.append(("✅" if ok_link else "⛔", f"{name}: CLAUDE.md links to AGENTS.md"))
+        lines.append(("✅" if (d / "personality.md").exists() else "⛔", f"{name}: personality.md"))
+        lines.append(("✅" if "bot-protocol.md" in text and "part A" in text else "⛔",
+                      f"{name}: step 0 runs bot-protocol part A"))
+        left = sorted(set(PLACEHOLDER_RE.findall(text)))
+        lines.append(("✅" if not left else "⛔", f"{name}: no unfilled placeholders" + (f" ({', '.join(left)})" if left else "")))
+        todo = len(re.findall(r"^\s*-?\s*<[^>]+>", text, re.M))
+        lines.append(("✅" if not todo else "⚠️", f"{name}: no template lines left to fill" + (f" ({todo} left)" if todo else "")))
+        lines.append(("✅" if bot.get("projectId") else "⚠️", f"{name}: T3 project registered"))
+        lines.append(("✅" if bot.get("threadId") else "⚠️", f"{name}: thread registered"))
+        lines.append(("✅" if bot.get("groupId") else "⚠️", f"{name}: thread group set"))
+    for mark, text in lines:
+        print(f"{mark} {text}")
+    return 1 if any(m == "⛔" for m, _ in lines) else 0
+
+
+# ---------------------------------------------------------------- scan
+
+IP_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+HOMEPATH_RE = re.compile(r"(?:/home/|/Users/|C:\\Users\\)([A-Za-z0-9._-]+)")
+SAFE_IPS = {"127.0.0.1", "0.0.0.0"}
+SAFE_EMAIL_DOMAINS = ("example.com", "example.org", "users.noreply.github.com", "localhost")
+SAFE_HOME_USERS = {"user", "you", "me", "example", "runner", "<user>"}
+
+
+def private_terms(extra: str | None) -> list[str]:
+    terms: list[str] = []
+    files = [bots_home() / "hatch" / "private-terms.txt"]
+    if extra:
+        files.append(Path(os.path.expanduser(extra)))
+    for f in files:
+        if f.exists():
+            terms += [t.strip() for t in f.read_text().splitlines() if t.strip() and not t.startswith("#")]
+    return terms
+
+
+def scan(root: Path, terms: list[str], honor_ignore: bool = True) -> list[str]:
+    findings: list[str] = []
+    lowered = [(t, t.lower()) for t in terms]
+    for path in sorted(root.rglob("*")):
+        if ".git" in path.relative_to(root).parts or not path.is_file() or path.is_symlink():
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        rel = path.relative_to(root)
+        for n, line in enumerate(text.splitlines(), 1):
+            if honor_ignore and "hatch-scan: ignore" in line:
+                continue
+            low = line.lower()
+            for term, tl in lowered:
+                if tl in low:
+                    findings.append(f"{rel}:{n}: private term '{term}'")
+            for m in HOMEPATH_RE.finditer(line):
+                if m.group(1).lower() not in SAFE_HOME_USERS:
+                    findings.append(f"{rel}:{n}: home-folder path '{m.group(0)}'")
+            for m in EMAIL_RE.finditer(line):
+                if not m.group(0).lower().endswith(SAFE_EMAIL_DOMAINS):
+                    findings.append(f"{rel}:{n}: email '{m.group(0)}'")
+            for m in IP_RE.finditer(line):
+                if m.group(0) not in SAFE_IPS and not m.group(0).startswith("127."):
+                    findings.append(f"{rel}:{n}: IP address '{m.group(0)}'")
+    if shutil.which("gitleaks"):
+        res = subprocess.run(["gitleaks", "dir", str(root), "--no-banner", "--redact", "-v"],
+                             capture_output=True, text=True)
+        if res.returncode not in (0,):
+            findings.append("gitleaks: possible secret found\n" + (res.stdout or res.stderr).strip())
+    else:
+        findings.append("gitleaks is not installed: the secret scan did not run")
+    return findings
+
+
+def cmd_scan(args) -> int:
+    root = Path(args.path).resolve()
+    findings = scan(root, private_terms(args.terms))
+    if args.allow_no_gitleaks:
+        findings = [f for f in findings if not f.startswith("gitleaks is not installed")]
+    if findings:
+        print("\n".join(f"⛔ {f}" for f in findings))
+        return 1
+    print("clean")
+    return 0
+
+
+# ---------------------------------------------------------------- share
+
+def share_ignored(path: Path, root: Path, extra: set[str]) -> bool:
+    rel = path.relative_to(root)
+    for part in rel.parts:
+        if part in SHARE_EXCLUDE_NAMES or part in extra or part.startswith(".env"):
+            return True
+    return path.name.endswith(SHARE_EXCLUDE_SUFFIXES)
+
+
+def cmd_share(args) -> int:
+    home = bots_home()
+    reg = load_registry(home)
+    bot = next((b for b in reg["bots"] if b["folder"] == args.slug), None)
+    if not bot:
+        print(f"⛔ no bot with folder '{args.slug}'")
+        return 1
+    src = bot_dir(home, bot)
+    out = Path(os.path.expanduser(args.out)).resolve()
+    if out.exists() and any(out.iterdir()):
+        print(f"⛔ {out} is not empty")
+        return 1
+    extra: set[str] = set()
+    ignore_file = src / ".hatchignore"
+    if ignore_file.exists():
+        extra = {l.strip() for l in ignore_file.read_text().splitlines() if l.strip() and not l.startswith("#")}
+    owner = read_owner(home)
+    swaps = [(str(home), DEFAULT_HOME)]
+    for key in ("name", "address"):
+        if owner[key] and owner[key] != "the owner":
+            swaps.append((owner[key], "the owner"))
+    out.mkdir(parents=True, exist_ok=True)
+    for path in sorted(src.rglob("*")):
+        if share_ignored(path, src, extra):
+            continue
+        dest = out / path.relative_to(src)
+        if path.is_symlink():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.symlink_to(os.readlink(path))
+        elif path.is_dir():
+            dest.mkdir(parents=True, exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                text = path.read_text()
+            except UnicodeDecodeError:
+                shutil.copy2(path, dest)
+                continue
+            for old, new in swaps:
+                text = text.replace(old, new)
+            dest.write_text(text)
+    if not (out / "README.md").exists():
+        name = bot["name"]
+        prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
+                  f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
+        (out / "README.md").write_text(
+            f"# {name}\n\n{bot.get('askFor') or ''}\n\n"
+            f"## Set it up in T3 Code\n\n[Open in T3 Code]({prompt_link(args.repo, prompt)}): T3 Code clones this "
+            "repo and opens a ready prompt. Press Send.\n\n"
+            "Made with [Hatch](https://github.com/glncy/t3-hatch).\n"
+        )
+    findings = scan(out, private_terms(args.terms), honor_ignore=False)
+    if findings:
+        print("\n".join(f"⛔ {f}" for f in findings))
+        print(f"\nShare copy left at {out} for review. Nothing was committed.")
+        return 1
+    git(out, "init", "-q", "-b", "main")
+    git_commit(out, f"{bot['name']}: first public version")
+    print(f"✅ share copy ready at {out} (fresh history, scan clean)")
+    print(f"link: {prompt_link(args.repo, 'Set up this bot (see README).')}")
+    return 0
+
+
+def cmd_link(args) -> int:
+    print(prompt_link(args.repo, args.prompt))
+    return 0
+
+
+# ---------------------------------------------------------------- dashboard
+
+DASH_CSS = """
+:root{--bg:#faf7f2;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e7e1d7;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#14130f;--card:#1e1c18;--ink:#f1ece3;--mute:#a39d92;--line:#302c26;--ok:#5fcf95;--warn:#f0b35a;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 16px}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 20px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:17px;margin:0 0 2px}.role{color:var(--mute);font-size:13px}.job{margin:8px 0}
+ul{margin:6px 0 0;padding-left:18px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.meta{color:var(--mute);font-size:13px;margin-top:8px}
+"""
+
+
+def open_items(d: Path) -> list[str]:
+    log = d / "flight-log.md"
+    if not log.exists():
+        return []
+    rows = []
+    for line in log.read_text().splitlines():
+        if line.startswith("|") and ("❓" in line or "⛔" in line):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            rows.append(" · ".join(c for c in cells[:3] if c))
+    return rows[:6]
+
+
+def cmd_dashboard(args) -> int:
+    home = bots_home()
+    reg = load_registry(home)
+    live_path = home / "dashboard" / "live.json"
+    live = json.loads(live_path.read_text()) if live_path.exists() else {}
+    cards = []
+    for bot in reg["bots"]:
+        d = bot_dir(home, bot)
+        ok = (d / "AGENTS.md").exists() and (d / "personality.md").exists()
+        status = '<span class="ok">● healthy</span>' if ok else '<span class="bad">● files missing</span>'
+        items = open_items(d)
+        extra = live.get(bot["folder"], {})
+        lis = "".join(f"<li>{html.escape(i)}</li>" for i in items) or "<li>nothing open</li>"
+        runs = "".join(f"<li>{html.escape(str(r))}</li>" for r in extra.get("lastRuns", []))
+        cards.append(
+            f'<section class="card"><h2>{html.escape(bot["name"])}</h2>'
+            f'<div class="role">{html.escape(bot.get("role", ""))} · {status}</div>'
+            f'<p class="job">{html.escape(bot.get("askFor") or "")}</p>'
+            f"<strong>Open</strong><ul>{lis}</ul>"
+            + (f"<strong>Last runs</strong><ul>{runs}</ul>" if runs else "")
+            + f'<div class="meta">thread updated {html.escape(str(bot.get("threadUpdated") or "never"))}'
+            + (f' · {html.escape(extra["state"])}' if extra.get("state") else "") + "</div></section>"
+        )
+    out = home / "dashboard"
+    out.mkdir(exist_ok=True)
+    page = (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>Bot Dashboard</title><style>{DASH_CSS}</style><main><h1>🐣 Your bots</h1>"
+            f"<p class=sub>{len(reg['bots'])} bots · built {date.today().isoformat()}</p>"
+            f"<div class=grid>{''.join(cards)}</div></main></html>\n")
+    (out / "index.html").write_text(page)
+    print(f"✅ {out / 'index.html'}")
+    return 0
+
+
+# ---------------------------------------------------------------- updates
+
+def upstream_ref() -> str | None:
+    res = git(HATCH_DIR, "rev-parse", "--abbrev-ref", "origin/HEAD", check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    res = git(HATCH_DIR, "rev-parse", "--verify", "-q", "origin/main", check=False)
+    return "origin/main" if res.returncode == 0 else None
+
+
+def cmd_check_update(args) -> int:
+    if git(HATCH_DIR, "remote", check=False).stdout.strip() == "":
+        print("no remote: can't check for updates")
+        return 1
+    git(HATCH_DIR, "fetch", "-q", "origin", check=False)
+    ref = upstream_ref()
+    if not ref:
+        print("can't find the upstream branch")
+        return 1
+    mine = (HATCH_DIR / "VERSION").read_text().strip()
+    theirs = git(HATCH_DIR, "show", f"{ref}:VERSION", check=False).stdout.strip() or mine
+    log = git(HATCH_DIR, "log", "--oneline", f"HEAD..{ref}").stdout.strip()
+    if not log:
+        print(f"up to date ({mine})")
+        return 0
+    print(f"update available: {mine} → {theirs}\n{log}")
+    return 0
+
+
+def cmd_update(args) -> int:
+    if git(HATCH_DIR, "status", "--porcelain").stdout.strip():
+        print("⛔ the Hatch folder has local changes; move them to the bots home or a pull request first")
+        return 1
+    git(HATCH_DIR, "fetch", "-q", "origin")
+    ref = upstream_ref()
+    if not ref:
+        print("⛔ can't find the upstream branch")
+        return 1
+    res = git(HATCH_DIR, "merge", "--ff-only", "-q", ref, check=False)
+    if res.returncode != 0:
+        print("⛔ can't fast-forward: " + res.stderr.strip())
+        return 1
+    print(f"✅ Hatch is now {(HATCH_DIR / 'VERSION').read_text().strip()}")
+    return 0
+
+
+# ---------------------------------------------------------------- main
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="hatch", description="Hatch, the T3 Code bot maker")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("home", help="show the bots home and whether it is set up").set_defaults(fn=cmd_home)
+
+    s = sub.add_parser("init", help="create the bots home (first run)")
+    s.add_argument("--name", required=True)
+    s.add_argument("--address", help="how bots address the owner (default: name)")
+    s.add_argument("--language", default="English")
+    s.add_argument("--tz", default="")
+    s.add_argument("--home", help=f"bots home (default: $HATCH_HOME or {DEFAULT_HOME})")
+    s.set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("new-bot", help="build a new bot folder from the template")
+    s.add_argument("slug")
+    s.add_argument("--name", required=True)
+    s.add_argument("--emoji", default="🤖")
+    s.add_argument("--job", required=True, help="one line, e.g. 'personal chief of staff'")
+    s.add_argument("--ask-for", help="what other bots should ask it for")
+    s.add_argument("--delegates", action="store_true", help="add a flight log")
+    s.set_defaults(fn=cmd_new_bot)
+
+    s = sub.add_parser("adopt", help="register a bot folder cloned from a shared repo")
+    s.add_argument("path")
+    s.add_argument("--slug")
+    s.add_argument("--name")
+    s.add_argument("--ask-for")
+    s.set_defaults(fn=cmd_adopt)
+
+    s = sub.add_parser("doctor", help="structural checks for all bots, or one")
+    s.add_argument("slug", nargs="?")
+    s.set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser("scan", help="private-data and secret scan; prints 'clean' or findings")
+    s.add_argument("path")
+    s.add_argument("--terms", help="extra private-terms file")
+    s.add_argument("--allow-no-gitleaks", action="store_true", help=argparse.SUPPRESS)
+    s.set_defaults(fn=cmd_scan)
+
+    s = sub.add_parser("share", help="make a public-safe copy of a bot with fresh history")
+    s.add_argument("slug")
+    s.add_argument("--repo", required=True, help="<owner>/<name> on GitHub")
+    s.add_argument("--out", required=True)
+    s.add_argument("--terms", help="extra private-terms file")
+    s.set_defaults(fn=cmd_share)
+
+    s = sub.add_parser("link", help="print a T3 Code prompt link")
+    s.add_argument("--repo", required=True)
+    s.add_argument("--prompt", required=True)
+    s.set_defaults(fn=cmd_link)
+
+    sub.add_parser("dashboard", help="build the local bot dashboard").set_defaults(fn=cmd_dashboard)
+    sub.add_parser("check-update", help="check the Hatch repo for a new version").set_defaults(fn=cmd_check_update)
+    sub.add_parser("update", help="fast-forward the Hatch folder").set_defaults(fn=cmd_update)
+
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

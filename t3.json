@@ -1,0 +1,24 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "defaultThreadEnvMode": "local",
+  "scripts": [
+    {
+      "name": "Doctor",
+      "command": "python3 scripts/hatch.py doctor",
+      "icon": "test"
+    },
+    {
+      "name": "Dashboard",
+      "command": "python3 scripts/hatch.py dashboard && python3 -m http.server 8765 --bind 127.0.0.1 --directory \"${HATCH_HOME:-$HOME/.t3/projects/t3-hatch-bots}/dashboard\"",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:8765/",
+      "autoOpenPreview": true,
+      "stopOnSettle": true
+    },
+    {
+      "name": "Tests",
+      "command": "python3 -m unittest discover -s tests",
+      "icon": "test"
+    }
+  ]
+}

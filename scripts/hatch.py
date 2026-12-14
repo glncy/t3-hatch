@@ -324,7 +324,14 @@ def cmd_doctor(args) -> int:
         return 1
     bots = reg.get("bots", [])
     primaries = [b for b in bots if b.get("role") == "primary"]
-    lines.append(("✅" if len(primaries) == 1 else "⛔", f"exactly one primary ({len(primaries)} found)"))
+    hatch_entry = find_bot(reg, "hatch")
+    if not primaries and hatch_entry and hatch_entry.get("role") == "specialist":
+        lines.append(("⚠️", "no primary yet (the owner's front door registers itself when it moves in)"))
+    else:
+        lines.append(("✅" if len(primaries) == 1 else "⛔", f"exactly one primary ({len(primaries)} found)"))
+    remotes = git(home, "remote", check=False).stdout.split() if (home / ".git").exists() else []
+    lines.append(("✅" if not remotes else "⛔", "bots home has no git remote"
+                  + (f" (found: {', '.join(remotes)}; back up by URL instead)" if remotes else "")))
     lines.append(("✅" if (home / "shared" / "bot-protocol.md").exists() else "⛔", "shared/bot-protocol.md"))
     lines.append(("✅" if (home / "owner.md").exists() else "⛔", "owner.md"))
     found = find_bot(reg, args.slug) if args.slug else None
@@ -345,6 +352,8 @@ def cmd_doctor(args) -> int:
         ok_link = claude.is_symlink() and os.readlink(claude) == "AGENTS.md"
         lines.append(("✅" if ok_link else "⛔", f"{name}: CLAUDE.md links to AGENTS.md"))
         lines.append(("✅" if (d / "personality.md").exists() else "⛔", f"{name}: personality.md"))
+        if (d / ".mcp.json").exists() or (d / ".mcp.json").is_symlink():
+            lines.append(("⚠️", f"{name}: has a .mcp.json (MCP servers belong in T3 Code's settings, named <org>-<service>)"))
         lines.append(("✅" if "bot-protocol.md" in text and "part A" in text else "⛔",
                       f"{name}: step 0 runs bot-protocol part A"))
         left = sorted(set(PLACEHOLDER_RE.findall(text)))

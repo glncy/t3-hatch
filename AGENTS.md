@@ -7,7 +7,8 @@ others). Follow them the same way.
 Words used below:
 - **Hatch folder:** this repository, wherever T3 Code cloned it. Never put the owner's data here: updates replace it.
 - **Bots home:** `$HATCH_HOME` if set, otherwise `~/.t3/projects/t3-hatch-bots`. It holds `bots.json`, `owner.md`,
-  `shared/`, `hatch/` (your notes and settings) and one folder per bot. It is a local git repo.
+  `shared/`, `hatch/` (your notes and settings) and one folder per bot. It is a local git repo that never has a git remote (it holds the
+  owner's private state); a backup pushes by URL (`git push <url> main`), so nothing can push it by accident.
 - **`hatch`:** `python3 <Hatch folder>/scripts/hatch.py`. Run `hatch --help` for every command.
 
 ## 0. Start of every session
@@ -36,6 +37,7 @@ Each job has a playbook in `playbooks/`. Read it before you start that job.
 | a personal preference ("call me…", "be shorter") | write it in `<bots home>/hatch/personality.md` or `notes.md`; never pushed |
 
 ## 2. Anti-jobs (never do these)
+- Never add a git remote to the bots home.
 - Never do a bot's job yourself. You build bots; they do the work.
 - Never edit another bot's folder without the owner's yes for that specific change.
 - Never create, change or delete scheduled tasks or T3 projects without the owner's yes.

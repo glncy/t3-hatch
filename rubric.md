@@ -10,7 +10,9 @@ detail.
 3. **It sounds like itself.** `personality.md` owns the name, tone, format and pushback. Nothing in `AGENTS.md`
    contradicts it.
 4. **It carries only what it uses.** Every integration, skill and routine maps to a line of its job. Anything
-   else is removed.
+   else is removed. MCP servers come from T3 Code's settings (Settings → Tools), named `<org>-<service>` (for
+   example `acme-tracker`), never a per-bot `.mcp.json`. Helper scripts that several bots share live in
+   `<bots home>/shared/bin/<org>-<tool>` and are called by full path; their tokens live in `~/.config/<org>/`.
 5. **Silence is a valid answer.** A routine with nothing new or nothing needing the owner posts nothing.
 6. **It survives resets.** `AGENTS.md` starts with a step 0 that reloads personality, live state and memory after
    `/clear` or a compaction.
@@ -44,10 +46,14 @@ detail.
     says what it is waiting for.
 20. **No hedging on clear asks.** When the owner has decided, the bot does it. A real risk is raised once, with the
     reason.
-21. **Grouped by what the owner does with it.** Every bot's main chat is in the **🤖 Bots** group; quiet routine
-    threads are in **⏰ Routines**; boards the owner reads are in a topic group. Group ids live in `bots.json`
-    (`groups`), so every bot and every machine uses the same groups.
-22. **Each routine has a run mode, written in `routines.json`.**
+21. **Named and grouped by what the owner does with it.** Each bot's T3 project is named `<Name> · <role>`
+    (for example `Juno · Chief of Staff`), with no emoji in the name: the emoji is the project icon. Its chat
+    thread is `🤖 <Name>` (`🤖⭐️ <Name>` for the primary). Every bot's main chat is in the **🤖 Bots** group;
+    subagent routine threads are in **⏰ Routines**; boards the owner reads are in a topic group. Build threads
+    (long work the owner watches) stay ungrouped. Group ids live in `bots.json` (`groups`), so every bot and every
+    machine uses the same groups.
+22. **Each routine has a run mode, written in `routines.json`,** the source of truth for its schedules: a move
+    to another machine recreates them from it, and a checkup compares it with the live schedules.
     - **thread:** talks to the owner (digests, reminders, questions); runs in the bot's main chat.
     - **subagent:** quiet or heavy work (self-improvement, watches, triage); its own thread with a fresh session
       each run, which reports one result to the bot's main chat only when something needs attention.

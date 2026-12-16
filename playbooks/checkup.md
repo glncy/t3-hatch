@@ -1,7 +1,9 @@
 # Checkup on one bot
 
 When the owner says "check <bot>":
-1. Run `hatch doctor <slug>` for the structural checks.
+1. Run `hatch doctor <slug>` for the structural checks (it checks the skills, helpers and config in
+   `requires.json`). Check its `mcp` list against T3 Code's MCP servers (`t3_mcp_servers_read`) yourself.
+   No `requires.json`, or one that misses something the bot calls: propose the list.
 2. Read its folder and score it against `rubric.md`: pass / fail per point, with the line that shows it.
 3. **Track record:** read its results log if it keeps one (flight log ⛔ rows and Done column, routing log, its
    routines' last runs via `t3_thread_read`). Name each reason that repeats and propose one rule or check per

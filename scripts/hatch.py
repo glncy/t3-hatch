@@ -31,6 +31,10 @@ SHARE_EXCLUDE_NAMES = {
     "flight-log.md", "notes.md", "routing.md", ".mcp.json", "settings.local.json",
 }
 SHARE_EXCLUDE_SUFFIXES = (".log", ".jsonl", ".sqlite", ".db")
+# Files a shared bot keeps. Other data files at the top of a bot's folder are usually live state: share warns.
+SHARE_KEEP_DATA = {"routines.json", "requires.json", "t3.json"}
+SHARE_DATA_SUFFIXES = (".json", ".tsv", ".csv", ".flag", ".txt", ".yaml", ".yml")
+REQUIRES_KEYS = ("skills", "helpers", "mcp", "config")
 
 
 # ---------------------------------------------------------------- basics
@@ -129,6 +133,35 @@ def bot_dir(home: Path, bot: dict) -> Path:
     if bot.get("path"):
         return Path(os.path.expanduser(bot["path"]))
     return home / bot["folder"]
+
+
+def skill_dirs() -> list[Path]:
+    """Where skills are installed. The first is where `adopt` installs; the others get a link to it."""
+    if os.environ.get("HATCH_SKILLS_DIRS"):
+        return [Path(os.path.expanduser(p)) for p in os.environ["HATCH_SKILLS_DIRS"].split(os.pathsep) if p]
+    return [Path(os.path.expanduser("~/.agents/skills")), Path(os.path.expanduser("~/.claude/skills"))]
+
+
+def load_requires(d: Path) -> dict | None:
+    """A bot's requires.json: the skills, shared helpers, MCP servers and config paths its job needs."""
+    f = d / "requires.json"
+    if not f.exists():
+        return None
+    data = json.loads(f.read_text())
+    return {k: [str(x) for x in data.get(k, [])] for k in REQUIRES_KEYS}
+
+
+def find_skill(name: str, home: Path, bot: Path | None = None) -> Path | None:
+    places = ([bot / ".claude" / "skills"] if bot else []) + [home / "shared" / "skills"] + skill_dirs()
+    for place in places:
+        if (place / name / "SKILL.md").exists():
+            return (place / name).resolve()
+    return None
+
+
+def skill_installed(name: str, bot: Path | None = None) -> bool:
+    places = ([bot / ".claude" / "skills"] if bot else []) + skill_dirs()
+    return any((place / name / "SKILL.md").exists() for place in places)
 
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -266,6 +299,7 @@ def cmd_new_bot(args) -> int:
         f"- {date.today().isoformat()}: created by Hatch.\n"
     )
     (target / "CLAUDE.md").symlink_to("AGENTS.md")
+    (target / "requires.json").write_text(json.dumps({k: [] for k in REQUIRES_KEYS}, indent=2) + "\n")
     (target / "README.md").write_text(bot_readme(args.name, args.emoji, args.job))
     reg["bots"].append({
         "id": bot_id, "name": args.name, "role": "specialist", "folder": bot_id, "projectId": None,
@@ -301,6 +335,13 @@ def cmd_adopt(args) -> int:
         for name in ("AGENTS.md",):
             p = src / name
             p.write_text(p.read_text().replace(default, str(home)))
+    try:
+        needs = load_requires(src)
+    except json.JSONDecodeError:
+        print("⛔ requires.json is not valid JSON")
+        return 1
+    if needs:
+        install_bundle(src, home, needs)
     reg["bots"].append({
         "id": slug, "name": args.name or slug, "role": "specialist", "folder": slug, "path": str(src),
         "projectId": None, "threadId": None, "threadUpdated": None, "askFor": args.ask_for or "",
@@ -309,6 +350,42 @@ def cmd_adopt(args) -> int:
     git_commit(home, f"Adopt {args.name or slug}")
     print(f"✅ adopted {slug} from {src}")
     return 0
+
+
+def install_bundle(src: Path, home: Path, needs: dict) -> None:
+    """Install the skills and helpers a shared bot bundles. Never overwrites what is already there."""
+    dirs = skill_dirs()
+    for name in needs["skills"]:
+        bundled = src / "shared" / "skills" / name
+        if skill_installed(name, src):
+            print(f"✅ skill {name}: already installed (kept yours)")
+        elif (bundled / "SKILL.md").exists():
+            target = dirs[0] / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(bundled, target, symlinks=False)
+            for other in dirs[1:]:
+                if other.parent.exists() and not (other / name).exists():
+                    other.mkdir(parents=True, exist_ok=True)
+                    (other / name).symlink_to(target)
+            print(f"✅ skill {name}: installed in {target}")
+        else:
+            print(f"⛔ skill {name}: not bundled and not installed")
+    for name in needs["helpers"]:
+        bundled, target = src / "shared" / "bin" / name, home / "shared" / "bin" / name
+        if target.exists():
+            print(f"✅ helper {name}: already in {target.parent} (kept yours)")
+        elif bundled.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(bundled, target)
+            target.chmod(target.stat().st_mode | 0o111)
+            print(f"✅ helper {name}: installed in {target}")
+        else:
+            print(f"⛔ helper {name}: not bundled")
+    for name in needs["mcp"]:
+        print(f"❓ MCP server {name}: add it in T3 Code (Settings → Tools) with your own account")
+    for path in needs["config"]:
+        mark = "✅" if Path(os.path.expanduser(path)).exists() else "❓"
+        print(f"{mark} config {path}" + ("" if mark == "✅" else ": put your own token or settings here"))
 
 
 def cmd_doctor(args) -> int:
@@ -362,6 +439,24 @@ def cmd_doctor(args) -> int:
         lines.append(("✅" if not todo else "⚠️", f"{name}: no template lines left to fill" + (f" ({todo} left)" if todo else "")))
         lines.append(("✅" if bot.get("projectId") else "⚠️", f"{name}: T3 project registered"))
         lines.append(("✅" if bot.get("threadId") else "⚠️", f"{name}: thread registered"))
+        try:
+            needs = load_requires(d)
+        except json.JSONDecodeError:
+            needs = None
+            lines.append(("⛔", f"{name}: requires.json is not valid JSON"))
+        else:
+            if needs is None:
+                lines.append(("⚠️", f"{name}: no requires.json (list the skills, helpers, MCP servers and config it needs)"))
+            else:
+                missing = [s for s in needs["skills"] if not skill_installed(s, d)]
+                lines.append(("✅" if not missing else "⛔", f"{name}: required skills installed"
+                              + (f" (missing: {', '.join(missing)})" if missing else "")))
+                missing = [h for h in needs["helpers"] if not (home / "shared" / "bin" / h).exists()]
+                lines.append(("✅" if not missing else "⛔", f"{name}: required helpers in shared/bin"
+                              + (f" (missing: {', '.join(missing)})" if missing else "")))
+                missing = [c for c in needs["config"] if not Path(os.path.expanduser(c)).exists()]
+                lines.append(("✅" if not missing else "⚠️", f"{name}: required config present"
+                              + (f" (missing: {', '.join(missing)})" if missing else "")))
         rfile = d / "routines.json"
         if rfile.exists():
             try:
@@ -462,23 +557,7 @@ def share_ignored(path: Path, root: Path, extra: set[str]) -> bool:
     return path.name.endswith(SHARE_EXCLUDE_SUFFIXES)
 
 
-def cmd_share(args) -> int:
-    home = bots_home()
-    reg = load_registry(home)
-    bot = find_bot(reg, args.slug)
-    if not bot:
-        print(f"⛔ no bot '{args.slug}'")
-        return 1
-    src = bot_dir(home, bot)
-    out = Path(os.path.expanduser(args.out)).resolve()
-    if out.exists() and any(out.iterdir()):
-        print(f"⛔ {out} is not empty")
-        return 1
-    extra: set[str] = set()
-    ignore_file = src / ".hatchignore"
-    if ignore_file.exists():
-        extra = {l.strip() for l in ignore_file.read_text().splitlines() if l.strip() and not l.startswith("#")}
-    out.mkdir(parents=True, exist_ok=True)
+def copy_shared(src: Path, out: Path, home: Path, extra: set[str]) -> None:
     for path in sorted(src.rglob("*")):
         if share_ignored(path, src, extra):
             continue
@@ -499,6 +578,71 @@ def cmd_share(args) -> int:
                 shutil.copy2(path, dest)
                 continue
             dest.write_text(swap_owner(text, home))
+            dest.chmod(path.stat().st_mode)
+
+
+def needs_readme(needs: dict | None) -> str:
+    if not needs or not any(needs.values()):
+        return ""
+    parts = ["## What it needs\n\n`hatch adopt` installs the bundled skills and helpers (it never overwrites "
+             "yours) and lists the rest.\n"]
+    labels = {"skills": "Skills (bundled in `shared/skills/`)", "helpers": "Helpers (bundled in `shared/bin/`)",
+              "mcp": "MCP servers to add in T3 Code (Settings → Tools), with your own account",
+              "config": "Config to create yourself (your own tokens; never committed)"}
+    for key in REQUIRES_KEYS:
+        if needs[key]:
+            parts.append(f"- **{labels[key]}:** " + ", ".join(f"`{x}`" for x in needs[key]))
+    return "\n".join(parts) + "\n\n"
+
+
+def cmd_share(args) -> int:
+    home = bots_home()
+    reg = load_registry(home)
+    bot = find_bot(reg, args.slug)
+    if not bot:
+        print(f"⛔ no bot '{args.slug}'")
+        return 1
+    src = bot_dir(home, bot)
+    out = Path(os.path.expanduser(args.out)).resolve()
+    if out.exists() and any(out.iterdir()):
+        print(f"⛔ {out} is not empty")
+        return 1
+    extra: set[str] = set()
+    ignore_file = src / ".hatchignore"
+    if ignore_file.exists():
+        extra = {l.strip() for l in ignore_file.read_text().splitlines() if l.strip() and not l.startswith("#")}
+    try:
+        needs = load_requires(src)
+    except json.JSONDecodeError:
+        print("⛔ requires.json is not valid JSON")
+        return 1
+    bundle: list[tuple[Path, Path]] = []
+    if needs:
+        for skill in needs["skills"]:
+            found = find_skill(skill, home)
+            if not found and not (src / ".claude" / "skills" / skill / "SKILL.md").exists():
+                print(f"⛔ required skill {skill} not found (looked in shared/skills and the skill folders)")
+                return 1
+            if found and not (src / ".claude" / "skills" / skill).exists():
+                bundle.append((found, Path("shared") / "skills" / skill))
+        for helper in needs["helpers"]:
+            found = home / "shared" / "bin" / helper
+            if not found.is_file():
+                print(f"⛔ required helper {helper} not found in {home / 'shared' / 'bin'}")
+                return 1
+            bundle.append((found, Path("shared") / "bin" / helper))
+    out.mkdir(parents=True, exist_ok=True)
+    copy_shared(src, out, home, extra)
+    for source, rel in bundle:
+        if source.is_dir():
+            copy_shared(source, out / rel, home, set())
+        else:
+            (out / rel).parent.mkdir(parents=True, exist_ok=True)
+            (out / rel).write_text(swap_owner(source.read_text(), home))
+            (out / rel).chmod(source.stat().st_mode)
+    for f in sorted(out.iterdir()):
+        if f.is_file() and f.name.endswith(SHARE_DATA_SUFFIXES) and f.name not in SHARE_KEEP_DATA:
+            print(f"⚠️ copied {f.name}: if it is live state, add it to the bot's .hatchignore and share again")
     name = bot["name"]
     prompt = (f"Set up the {name} bot from this repo. If Hatch (github.com/glncy/t3-hatch) is set up, "
               f"run `hatch adopt` on this folder; otherwise read AGENTS.md and follow its step 0.")
@@ -506,7 +650,7 @@ def cmd_share(args) -> int:
         (out / "README.md").write_text(swap_owner(
             f"# {name}\n\n{bot.get('askFor') or ''}\n\n"
             f"## Set it up in T3 Code\n\n[Open in T3 Code]({prompt_link(args.repo, prompt)}): T3 Code clones this "
-            "repo and opens a ready prompt. Press Send.\n\n"
+            "repo and opens a ready prompt. Press Send.\n\n" + needs_readme(needs) +
             "Made with [Hatch](https://github.com/glncy/t3-hatch).\n", home
         ))
     findings = scan(out, private_terms(args.terms), honor_ignore=False)

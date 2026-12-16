@@ -26,9 +26,12 @@ class HatchTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "bots"
         os.environ["HATCH_HOME"] = str(self.home)
+        self.skills = Path(self.tmp.name) / "skills"
+        os.environ["HATCH_SKILLS_DIRS"] = str(self.skills)
 
     def tearDown(self):
         os.environ.pop("HATCH_HOME", None)
+        os.environ.pop("HATCH_SKILLS_DIRS", None)
         self.tmp.cleanup()
 
     def init(self):
@@ -324,3 +327,82 @@ if __name__ == "__main__":
         (self.home / "bot-mcpx" / ".mcp.json").write_text("{}")
         code, out = run("doctor", "bot-mcpx")
         self.assertIn("⚠️ Sage: has a .mcp.json", out)
+
+
+class RequiresTest(unittest.TestCase):
+    setUp, tearDown, init = HatchTest.setUp, HatchTest.tearDown, HatchTest.init
+
+    def make_worker(self):
+        self.init()
+        run("new-bot", "--id", "worker", "--name", "Worker", "--job", "ticket manager")
+        bot = self.home / "worker"
+        (bot / "requires.json").write_text(json.dumps({
+            "skills": ["team-board"], "helpers": ["team-api"], "mcp": ["team-tracker"],
+            "config": [str(Path(self.tmp.name) / "cfg" / "token")]}))
+        skill = self.home / "shared" / "skills" / "team-board"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: team-board\n---\nPost the board.\n")
+        helper = self.home / "shared" / "bin" / "team-api"
+        helper.parent.mkdir(parents=True)
+        helper.write_text("#!/bin/sh\necho ok\n")
+        helper.chmod(0o755)
+        (bot / "people.json").write_text("[]")
+        return bot
+
+    def test_new_bot_writes_empty_requires(self):
+        self.init()
+        run("new-bot", "--id", "scout", "--name", "Scout", "--job", "scout")
+        needs = json.loads((self.home / "scout" / "requires.json").read_text())
+        self.assertEqual(needs, {"skills": [], "helpers": [], "mcp": [], "config": []})
+
+    def test_doctor_checks_requires(self):
+        self.make_worker()
+        code, out = run("doctor", "worker")
+        self.assertEqual(code, 1, out)
+        self.assertIn("required skills installed (missing: team-board)", out)
+        self.assertIn("✅ Worker: required helpers in shared/bin", out)
+        self.assertIn("⚠️ Worker: required config present (missing:", out)
+        (self.skills / "team-board").mkdir(parents=True)
+        (self.skills / "team-board" / "SKILL.md").write_text("x")
+        code, out = run("doctor", "worker")
+        self.assertEqual(code, 0, out)
+        (self.home / "worker" / "requires.json").unlink()
+        code, out = run("doctor", "worker")
+        self.assertIn("⚠️ Worker: no requires.json", out)
+
+    def test_share_bundles_needs_and_adopt_installs_them(self):
+        self.make_worker()
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "worker", "--repo", "someone/worker", "--out", str(out_dir))
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("⚠️ copied people.json", out)
+        self.assertTrue((out_dir / "shared" / "skills" / "team-board" / "SKILL.md").exists())
+        self.assertTrue(os.access(out_dir / "shared" / "bin" / "team-api", os.X_OK))
+        readme = (out_dir / "README.md").read_text()
+        for word in ("team-board", "team-api", "team-tracker", "## What it needs"):
+            self.assertIn(word, readme)
+        # A teammate adopts it into their own bots home.
+        os.environ["HATCH_HOME"] = str(Path(self.tmp.name) / "mate")
+        os.environ["HATCH_SKILLS_DIRS"] = str(Path(self.tmp.name) / "mate-skills")
+        run("init", "--name", "Sam Mate", "--tz", "UTC")
+        code, out = run("adopt", str(out_dir), "--slug", "worker", "--name", "Worker")
+        self.assertEqual(code, 0, out)
+        self.assertIn("✅ skill team-board: installed", out)
+        self.assertIn("✅ helper team-api: installed", out)
+        self.assertIn("❓ MCP server team-tracker", out)
+        self.assertIn("❓ config", out)
+        self.assertTrue((Path(self.tmp.name) / "mate-skills" / "team-board" / "SKILL.md").exists())
+        self.assertTrue((Path(self.tmp.name) / "mate" / "shared" / "bin" / "team-api").exists())
+        code, out = run("adopt", str(out_dir), "--slug", "worker2", "--name", "Worker 2")
+        self.assertIn("already installed (kept yours)", out)
+
+    def test_share_blocks_on_missing_skill(self):
+        bot = self.make_worker()
+        (bot / "requires.json").write_text(json.dumps({"skills": ["nowhere"]}))
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "worker", "--repo", "someone/worker", "--out", str(out_dir))
+        self.assertEqual(code, 1)
+        self.assertIn("required skill nowhere not found", out)
+        self.assertFalse(out_dir.exists())

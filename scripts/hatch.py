@@ -274,7 +274,11 @@ def cmd_init(args) -> int:
     (home / "owner.md").write_text(
         "# Owner\n\nThe person these bots work for. Every bot reads this in step 0.\n\n"
         f"- **Name:** {args.name}\n- **Address as:** {address}\n"
-        f"- **Language:** {args.language}\n- **Time zone:** {args.tz}\n"
+        f"- **Language:** {args.language}\n- **Time zone:** {args.tz}\n\n"
+        "## Preferences\n\n"
+        "How the owner likes to work, shared by every bot. One dated line each, with where it came from\n"
+        "(`- 2026-01-05: likes answers in 3 lines or fewer (Juno's thread)`). The owner's own words are written\n"
+        "the same turn; a pattern a bot only noticed is proposed first. Superseded lines are marked, never deleted.\n"
     )
     shutil.copy(HATCH_DIR / "shared" / "bot-protocol.md", home / "shared" / "bot-protocol.md")
     (home / "hatch" / "notes.md").write_text(
@@ -489,6 +493,7 @@ def cmd_doctor(args) -> int:
             lines.append(("⚠️", f"{name}: has a .mcp.json (MCP servers belong in T3 Code's settings, named <org>-<service>)"))
         lines.append(("✅" if "bot-protocol.md" in text and "part A" in text else "⛔",
                       f"{name}: step 0 runs bot-protocol part A"))
+        lines.append(("✅" if "owner.md" in text else "⚠️", f"{name}: step 0 reads owner.md (the owner's Preferences)"))
         left = sorted(set(PLACEHOLDER_RE.findall(text)))
         lines.append(("✅" if not left else "⛔", f"{name}: no unfilled placeholders" + (f" ({', '.join(left)})" if left else "")))
         todo = text.count("<TODO")

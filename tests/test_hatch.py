@@ -578,3 +578,18 @@ class RequiresTest(unittest.TestCase):
         self.assertNotIn("Old:", out)
         code, out = run("doctor", "old")
         self.assertIn("Old: no requires.json", out)
+
+    def test_allow_term_refuses_owner_handles_and_names_inside_terms(self):
+        self.init()
+        (self.home / "hatch" / "private-terms.txt").write_text("Robin Labs\n!robex\nAcmeCorp\n")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work assistant")
+        out_dir = Path(self.tmp.name) / "share"
+        for term in ("Robin Labs", "robex", "ROBEX", " "):
+            code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private", "--allow-term", term)
+            self.assertEqual(code, 1, (term, out))
+        (self.home / "emi" / "rules.md").write_text("Ping robex.\n")
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private",
+                        "--allow-term", "AcmeCorp", "--allow-term", "Typo")
+        self.assertIn("'Typo' is not in the private-terms list", out)
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'robex'", out)

@@ -24,7 +24,9 @@ Turns one of the owner's bots into a public-safe repo that anyone can set up fro
    catches patterns, not meaning.
    For a **private** team repo, the owner may allow named private terms (the team's org name, for example) with
    `--private --allow-term <term>`; every other term, the owner's names, home paths, emails, IP addresses and
-   secrets still block it. Never use `--allow-term` for a public share.
+   secrets still block it. The owner's names are their name and "address as" from `owner.md`, plus any line in
+   `hatch/private-terms.txt` that starts with `!` (put the owner's handles and nicknames there); they can never be
+   allowed, not even inside a longer term. Never use `--allow-term` for a public share.
 4. **Publishing needs the owner's yes.** On yes: `gh repo create <owner>/<name> --<public|private> --source
    <folder> --push`. Never force-push.
 5. Give the owner the link from the README. The receiver runs `hatch adopt <folder>`: it installs the bundled

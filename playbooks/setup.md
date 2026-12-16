@@ -27,8 +27,8 @@ they expect a short, friendly setup.
    Put your thread in the **🤖 Bots** group (`t3_thread_group`; ungroup first if T3 put it in another group). Create
    the group with a new UUID if `bots.json` has no `groups.bots` yet, and save it there.
 5. **Private terms:** ask once whether there are names that must never appear in anything they share (their
-   company, clients, machine names). Add them to `hatch/private-terms.txt`, one per line. The share and improve
-   scans block on them.
+   company, clients, machine names). Add them to `hatch/private-terms.txt`, one per line, and the owner's own
+   handles or nicknames with a leading `!` (`!robex`). The share and improve scans block on them.
 6. **Weekly checkup:** offer it (Monday morning in their time zone, silent when nothing is found). Only on yes,
    create it with `schedule_task` as a `subagent` routine (`bindToCurrentThread: false`, `freshSession: true`),
    prompt: `Run the Hatch weekly checkup (playbooks/weekly-checkup.md).` Put its thread in **⏰ Routines** after

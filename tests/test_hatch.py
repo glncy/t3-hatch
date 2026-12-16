@@ -541,3 +541,55 @@ class RequiresTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertFalse((out_dir / "shared" / "skills" / "ext" / "secret-cache.txt").exists())
         self.assertIn("⚠️ copied shared/skills/ext/state.json", out)
+
+    def test_private_share_can_allow_a_team_term_but_never_the_owner(self):
+        self.init()
+        (self.home / "hatch" / "private-terms.txt").write_text("AcmeCorp\nSecretProject\n")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work assistant")
+        (self.home / "emi" / "rules.md").write_text("Handles AcmeCorp tickets.\n")
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--allow-term", "AcmeCorp")
+        self.assertEqual(code, 1)
+        self.assertIn("only for a private share", out)
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private",
+                        "--allow-term", "Robin")
+        self.assertEqual(code, 1)
+        self.assertIn("owner's names are never allowed", out)
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private",
+                        "--allow-term", "acmecorp")
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        (self.home / "emi" / "more.md").write_text("SecretProject too.\n")
+        out2 = Path(self.tmp.name) / "share2"
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out2), "--private",
+                        "--allow-term", "AcmeCorp")
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'SecretProject'", out)
+
+    def test_doctor_skips_retired_bots_unless_named(self):
+        self.init()
+        run("new-bot", "--id", "old", "--name", "Old", "--job", "old job")
+        reg = json.loads((self.home / "bots.json").read_text())
+        reg["bots"][-1]["role"] = "retired"
+        (self.home / "bots.json").write_text(json.dumps(reg))
+        (self.home / "old" / "requires.json").unlink()
+        code, out = run("doctor")
+        self.assertNotIn("Old:", out)
+        code, out = run("doctor", "old")
+        self.assertIn("Old: no requires.json", out)
+
+    def test_allow_term_refuses_owner_handles_and_names_inside_terms(self):
+        self.init()
+        (self.home / "hatch" / "private-terms.txt").write_text("Robin Labs\n!robex\nAcmeCorp\n")
+        run("new-bot", "--id", "emi", "--name", "Emi", "--job", "work assistant")
+        out_dir = Path(self.tmp.name) / "share"
+        for term in ("Robin Labs", "robex", "ROBEX", " "):
+            code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private", "--allow-term", term)
+            self.assertEqual(code, 1, (term, out))
+        (self.home / "emi" / "rules.md").write_text("Ping robex.\n")
+        code, out = run("share", "emi", "--repo", "a/emi", "--out", str(out_dir), "--private",
+                        "--allow-term", "AcmeCorp", "--allow-term", "Typo")
+        self.assertIn("'Typo' is not in the private-terms list", out)
+        self.assertEqual(code, 1)
+        self.assertIn("private term 'robex'", out)

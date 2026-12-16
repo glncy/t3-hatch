@@ -284,10 +284,12 @@ def cmd_init(args) -> int:
     (home / "hatch" / "private-terms.txt").write_text(
         "# Words that must never appear in anything shared or published (one per line).\n"
         "# Company and client names, machine names, private project names. Whole words, any case.\n"
+        "# Start a line with ! for the owner's own handles or nicknames: no share may ever allow those.\n"
     )
     (home / ".gitignore").write_text("dashboard/\n")
     save_registry(home, {
-        "_about": "Directory of bots. role is \"primary\" (exactly one) or \"specialist\". "
+        "_about": "Directory of bots. role is \"primary\" (exactly one), \"specialist\" or \"retired\" "
+                  "(kept for its history; doctor skips it unless named). "
                   "Each bot updates only its own threadId/threadUpdated. Folder names are permanent.",
         "bots": [{
             "id": "hatch", "name": "Hatch", "role": "specialist" if args.specialist else "primary",
@@ -471,6 +473,8 @@ def cmd_doctor(args) -> int:
     ids = [b.get("id") or b.get("folder") for b in bots]
     lines.append(("✅" if len(ids) == len(set(ids)) else "⛔", "bot ids are unique"))
     for bot in selected:
+        if bot.get("role") == "retired" and not args.slug:
+            continue
         name, d = bot["name"], bot_dir(home, bot)
         agents = d / "AGENTS.md"
         if not agents.exists():
@@ -532,15 +536,25 @@ SAFE_EMAIL_DOMAINS = ("example.com", "example.org", "users.noreply.github.com", 
 SAFE_HOME_USERS = {"user", "you", "me", "example", "runner", "<user>"}
 
 
-def private_terms(extra: str | None) -> list[str]:
-    terms: list[str] = owner_terms(bots_home())
+def read_terms(extra: str | None) -> list[str]:
+    """Raw lines of the private-terms files. A line starting with '!' is one of the owner's own names or handles."""
     files = [bots_home() / "hatch" / "private-terms.txt"]
     if extra:
         files.append(Path(os.path.expanduser(extra)))
+    lines: list[str] = []
     for f in files:
         if f.exists():
-            terms += [t.strip() for t in f.read_text().splitlines() if t.strip() and not t.startswith("#")]
-    return terms
+            lines += [t.strip() for t in f.read_text().splitlines() if t.strip() and not t.startswith("#")]
+    return lines
+
+
+def private_terms(extra: str | None) -> list[str]:
+    return owner_terms(bots_home()) + [t.lstrip("!").strip() for t in read_terms(extra) if t.lstrip("!").strip()]
+
+
+def never_allowed_terms(extra: str | None) -> list[str]:
+    """The owner's names: from owner.md, plus '!' lines in the private-terms files. No share may contain them."""
+    return owner_terms(bots_home()) + [t[1:].strip() for t in read_terms(extra) if t.startswith("!") and t[1:].strip()]
 
 
 def scan(root: Path, terms: list[str], honor_ignore: bool = True) -> list[str]:
@@ -665,6 +679,24 @@ def needs_readme(needs: dict | None) -> str:
 
 def cmd_share(args) -> int:
     home = bots_home()
+    args.allow_term = [t.strip() for t in args.allow_term]
+    if args.allow_term:
+        if not args.private:
+            print("⛔ --allow-term is only for a private share: add --private")
+            return 1
+        if not all(args.allow_term):
+            print("⛔ --allow-term needs a term")
+            return 1
+        owner = never_allowed_terms(args.terms)
+        for term in args.allow_term:
+            hit = next((o for o in owner if re.search(rf"(?<!\w){re.escape(o)}(?!\w)", term, re.I)), None)
+            if hit:
+                print(f"⛔ '{term}' is or contains the owner's name '{hit}': the owner's names are never allowed in a share")
+                return 1
+        known = {t.lower() for t in private_terms(args.terms)}
+        for term in args.allow_term:
+            if term.lower() not in known:
+                print(f"⚠️ --allow-term '{term}' is not in the private-terms list: nothing to allow")
     reg = load_registry(home)
     bot = find_bot(reg, args.slug)
     if not bot:
@@ -727,13 +759,20 @@ def cmd_share(args) -> int:
             "repo and opens a ready prompt. Press Send.\n\n" + needs_readme(needs) +
             "Made with [Hatch](https://github.com/glncy/t3-hatch).\n", home
         ))
-    findings = scan(out, private_terms(args.terms), honor_ignore=False)
+    terms = private_terms(args.terms)
+    if args.allow_term:
+        allowed = {t.lower() for t in args.allow_term}
+        terms = [t for t in terms if t.lower() not in allowed]
+        print(f"ℹ️ allowed in this private share: {', '.join(sorted(args.allow_term))}")
+    findings = scan(out, terms, honor_ignore=False)
     if findings:
         print("\n".join(f"⛔ {f}" for f in findings))
         print(f"\nShare copy left at {out} for review. Nothing was committed.")
         return 1
     git(out, "init", "-q", "-b", "main")
-    git_commit(out, f"{bot['name']}: first public version")
+    git_commit(out, f"{bot['name']}: first {'private' if args.private else 'public'} version")
+    if args.private:
+        print("⚠️ private share: publish it only to a private repo (gh repo create --private)")
     print(f"✅ share copy ready at {out} (fresh history, scan clean)")
     print(f"link: {prompt_link(args.repo, prompt)}")
     return 0
@@ -909,6 +948,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repo", required=True, help="<owner>/<name> on GitHub")
     s.add_argument("--out", required=True)
     s.add_argument("--terms", help="extra private-terms file")
+    s.add_argument("--private", action="store_true",
+                   help="the copy goes to a private repo (for a team); allows --allow-term")
+    s.add_argument("--allow-term", action="append", default=[], metavar="TERM",
+                   help="a private term this private share may contain, such as the team's org name (repeatable)")
     s.set_defaults(fn=cmd_share)
 
     s = sub.add_parser("link", help="print a T3 Code prompt link")

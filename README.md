@@ -62,7 +62,8 @@ T3 Code, Python 3.10+, git. Optional: `gh` (sharing and pull requests) and `gitl
 
 ## Credits
 
-Inspired by *dr eggbot* by Lauren Tan on the Grok Bot marketplace. Hatch's rules and rubric are written fresh for
+Inspired by [*dr eggbot*](https://x.ai/bot/marketplace/bots/dr-eggbot-v2) by Lauren Tan on the Grok Bot
+marketplace, a bot that designs and builds other bots. Hatch's rules and rubric are written fresh for
 T3 Code.
 
 ## License

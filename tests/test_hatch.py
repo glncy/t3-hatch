@@ -406,3 +406,84 @@ class RequiresTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("required skill nowhere not found", out)
         self.assertFalse(out_dir.exists())
+
+    def test_adopt_refuses_path_names_and_writes_nothing_outside(self):
+        self.init()
+        src = Path(self.tmp.name) / "evil"
+        (src / "shared" / "bin").mkdir(parents=True)
+        (src / "AGENTS.md").write_text("bot\n")
+        for names in ({"helpers": ["../../planted.sh"]}, {"skills": ["../escaped"]}, {"mcp": ["a/b"]}):
+            (src / "requires.json").write_text(json.dumps(names))
+            code, out = run("adopt", str(src), "--slug", "evil")
+            self.assertEqual(code, 1, out)
+            self.assertIn("aren't plain names", out)
+        self.assertFalse((self.home / "planted.sh").exists())
+        self.assertFalse((Path(self.tmp.name) / "escaped").exists())
+
+    def test_adopt_refuses_symlinked_bundle(self):
+        self.init()
+        src = Path(self.tmp.name) / "linky"
+        (src / "shared" / "bin").mkdir(parents=True)
+        (src / "AGENTS.md").write_text("bot\n")
+        (src / "shared" / "bin" / "tool").symlink_to("/bin/sh")
+        (src / "requires.json").write_text(json.dumps({"helpers": ["tool"]}))
+        code, out = run("adopt", str(src), "--slug", "linky")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not a plain file", out)
+        self.assertFalse((self.home / "shared" / "bin" / "tool").exists())
+
+    def test_malformed_requires_is_reported_not_crashed(self):
+        bot = self.make_worker()
+        for bad in ("[]", '{"skills": null}', '{"skills": "ab"}', "{nope"):
+            (bot / "requires.json").write_text(bad)
+            code, out = run("doctor")
+            self.assertEqual(code, 1, out)
+            self.assertIn("Worker: requires.json", out)
+            code, out = run("share", "worker", "--repo", "a/b", "--out", str(Path(self.tmp.name) / "s"))
+            self.assertEqual(code, 1, out)
+
+    def test_adopt_fails_when_something_is_missing(self):
+        self.init()
+        src = Path(self.tmp.name) / "thin"
+        src.mkdir()
+        (src / "AGENTS.md").write_text("bot\n")
+        (src / "requires.json").write_text(json.dumps({"skills": ["absent"], "helpers": ["gone"]}))
+        code, out = run("adopt", str(src), "--slug", "thin")
+        self.assertEqual(code, 1, out)
+        self.assertIn("2 required item(s) are missing", out)
+
+    def test_adopt_keeps_existing_helper(self):
+        self.init()
+        mine = self.home / "shared" / "bin" / "team-api"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("mine\n")
+        src = Path(self.tmp.name) / "inc"
+        (src / "shared" / "bin").mkdir(parents=True)
+        (src / "AGENTS.md").write_text("bot\n")
+        (src / "shared" / "bin" / "team-api").write_text("theirs\n")
+        (src / "requires.json").write_text(json.dumps({"helpers": ["team-api"]}))
+        code, out = run("adopt", str(src), "--slug", "inc")
+        self.assertEqual(code, 0, out)
+        self.assertIn("kept yours", out)
+        self.assertEqual(mine.read_text(), "mine\n")
+
+    def test_share_bundles_symlinked_local_skill_binary_helper_and_warns_deep_state(self):
+        bot = self.make_worker()
+        (self.skills / "local-skill").mkdir(parents=True)
+        (self.skills / "local-skill" / "SKILL.md").write_text("local\n")
+        (self.skills / "local-skill" / "notes.md").write_text("dropped\n")
+        (bot / ".claude" / "skills").mkdir(parents=True)
+        (bot / ".claude" / "skills" / "local-skill").symlink_to(self.skills / "local-skill")
+        (self.home / "shared" / "bin" / "team-api").write_bytes(b"\x7fELF\xff\xfe binary")
+        (bot / "state").mkdir()
+        (bot / "state" / "board.tsv").write_text("a\tb\n")
+        (bot / "requires.json").write_text(json.dumps({"skills": ["team-board", "local-skill"], "helpers": ["team-api"]}))
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "worker", "--repo", "someone/worker", "--out", str(out_dir))
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((out_dir / "shared" / "skills" / "local-skill" / "SKILL.md").exists())
+        self.assertIn("left out of shared/skills/local-skill: notes.md", out)
+        self.assertEqual((out_dir / "shared" / "bin" / "team-api").read_bytes(), b"\x7fELF\xff\xfe binary")
+        self.assertIn("⚠️ copied state/board.tsv", out)

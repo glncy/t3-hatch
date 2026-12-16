@@ -26,4 +26,5 @@ Turns one of the owner's bots into a public-safe repo that anyone can set up fro
    <folder> --push`. Never force-push.
 5. Give the owner the link from the README. The receiver runs `hatch adopt <folder>`: it installs the bundled
    skills (in `~/.agents/skills`, linked into `~/.claude/skills`) and helpers, never overwriting their own, and
-   lists the MCP servers and config they still need.
+   lists the MCP servers and config they still need. Names in `requires.json` must be plain names (no `/` or `..`);
+   bundled symlinks are refused, and `adopt` exits with ⛔ while a required skill or helper is missing.

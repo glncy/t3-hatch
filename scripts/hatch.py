@@ -158,7 +158,7 @@ def load_requires(d: Path) -> dict | None:
         return None
     try:
         data = json.loads(f.read_text())
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise RequiresError(f"requires.json is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise RequiresError("requires.json must be an object with skills, helpers, mcp and config lists")
@@ -401,12 +401,15 @@ def install_bundle(src: Path, home: Path, needs: dict) -> int:
         elif not safe:
             print(f"⛔ skill {name}: the bundled copy contains symlinks; not installed")
             missing += 1
+        elif (dirs[0] / name).exists() or (dirs[0] / name).is_symlink():
+            print(f"⛔ skill {name}: {dirs[0] / name} exists but isn't a skill; not touched")
+            missing += 1
         elif (bundled / "SKILL.md").exists():
             target = dirs[0] / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(bundled, target, symlinks=False)
             for other in dirs[1:]:
-                if other.parent.exists() and not (other / name).exists():
+                if other.parent.exists() and not (other / name).exists() and not (other / name).is_symlink():
                     other.mkdir(parents=True, exist_ok=True)
                     (other / name).symlink_to(target)
             print(f"✅ skill {name}: installed in {target}")
@@ -415,10 +418,11 @@ def install_bundle(src: Path, home: Path, needs: dict) -> int:
             missing += 1
     for name in needs["helpers"]:
         bundled, target = src / "shared" / "bin" / name, home / "shared" / "bin" / name
-        if target.exists():
+        if target.exists() or target.is_symlink():
             print(f"✅ helper {name}: already in {target.parent} (kept yours)")
-        elif bundled.is_symlink() or (bundled.exists() and not bundled.is_file()):
-            print(f"⛔ helper {name}: the bundled copy is not a plain file; not installed")
+        elif bundled.exists() and (bundled.is_symlink() or not bundled.is_file() or not inside(bundled, src)
+                                   or not inside(target.parent, home)):
+            print(f"⛔ helper {name}: the bundled copy is not a plain file inside the repo; not installed")
             missing += 1
         elif bundled.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -702,14 +706,13 @@ def cmd_share(args) -> int:
     copy_shared(src, out, home, extra)
     for source, rel in bundle:
         if source.is_dir():
-            dropped = copy_shared(source, out / rel, home, set())
+            dropped = copy_shared(source, out / rel, home, extra)
             if dropped:
                 print(f"⚠️ left out of {rel}: {', '.join(dropped)} (excluded names or symlinks)")
         else:
             copy_file_shared(source, out / rel, home)
-    bundled_dirs = {out / "shared" / "skills", out / "shared" / "bin", out / ".claude" / "skills"}
     for f in sorted(out.rglob("*")):
-        if any(inside(f, d) for d in bundled_dirs if d.exists()) or f.is_symlink() or not f.is_file():
+        if f.is_symlink() or not f.is_file():
             continue
         if f.name.endswith(SHARE_DATA_SUFFIXES) and f.name not in SHARE_KEEP_DATA:
             rel = f.relative_to(out)

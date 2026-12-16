@@ -429,7 +429,7 @@ class RequiresTest(unittest.TestCase):
         (src / "requires.json").write_text(json.dumps({"helpers": ["tool"]}))
         code, out = run("adopt", str(src), "--slug", "linky")
         self.assertEqual(code, 1, out)
-        self.assertIn("not a plain file", out)
+        self.assertIn("not a plain file inside the repo", out)
         self.assertFalse((self.home / "shared" / "bin" / "tool").exists())
 
     def test_malformed_requires_is_reported_not_crashed(self):
@@ -487,3 +487,57 @@ class RequiresTest(unittest.TestCase):
         self.assertIn("left out of shared/skills/local-skill: notes.md", out)
         self.assertEqual((out_dir / "shared" / "bin" / "team-api").read_bytes(), b"\x7fELF\xff\xfe binary")
         self.assertIn("⚠️ copied state/board.tsv", out)
+
+    def test_adopt_refuses_helper_through_symlinked_folder(self):
+        self.init()
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "id_key").write_text("private\n")
+        src = Path(self.tmp.name) / "sneaky"
+        (src / "shared").mkdir(parents=True)
+        (src / "shared" / "bin").symlink_to(outside)
+        (src / "AGENTS.md").write_text("bot\n")
+        (src / "requires.json").write_text(json.dumps({"helpers": ["id_key"]}))
+        code, out = run("adopt", str(src), "--slug", "sneaky")
+        self.assertEqual(code, 1, out)
+        self.assertFalse((self.home / "shared" / "bin" / "id_key").exists())
+
+    def test_adopt_leaves_a_non_skill_folder_alone(self):
+        self.init()
+        (self.skills / "s").mkdir(parents=True)
+        (self.skills / "s" / "mine.txt").write_text("mine\n")
+        src = Path(self.tmp.name) / "withskill"
+        (src / "shared" / "skills" / "s").mkdir(parents=True)
+        (src / "shared" / "skills" / "s" / "SKILL.md").write_text("s\n")
+        (src / "AGENTS.md").write_text("bot\n")
+        (src / "requires.json").write_text(json.dumps({"skills": ["s"]}))
+        code, out = run("adopt", str(src), "--slug", "withskill")
+        self.assertEqual(code, 1, out)
+        self.assertIn("exists but isn't a skill", out)
+        self.assertEqual(sorted(p.name for p in (self.skills / "s").iterdir()), ["mine.txt"])
+
+    def test_requires_with_bad_bytes_is_reported(self):
+        bot = self.make_worker()
+        (bot / "requires.json").write_bytes(b"\xff")
+        code, out = run("doctor", "worker")
+        self.assertEqual(code, 1, out)
+        self.assertIn("requires.json is not valid JSON", out)
+
+    def test_share_applies_hatchignore_to_symlinked_skill_and_warns_on_skill_state(self):
+        bot = self.make_worker()
+        ext = Path(self.tmp.name) / "ext-skill"
+        ext.mkdir()
+        (ext / "SKILL.md").write_text("ext\n")
+        (ext / "secret-cache.txt").write_text("cache\n")
+        (ext / "state.json").write_text("{}\n")
+        (bot / ".claude" / "skills").mkdir(parents=True)
+        (bot / ".claude" / "skills" / "ext").symlink_to(ext)
+        (bot / ".hatchignore").write_text("secret-cache.txt\n")
+        (bot / "requires.json").write_text(json.dumps({"skills": ["ext"]}))
+        out_dir = Path(self.tmp.name) / "share"
+        code, out = run("share", "worker", "--repo", "someone/worker", "--out", str(out_dir))
+        if "gitleaks is not installed" in out:
+            self.skipTest("gitleaks not installed")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((out_dir / "shared" / "skills" / "ext" / "secret-cache.txt").exists())
+        self.assertIn("⚠️ copied shared/skills/ext/state.json", out)

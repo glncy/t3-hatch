@@ -471,6 +471,8 @@ def cmd_doctor(args) -> int:
     ids = [b.get("id") or b.get("folder") for b in bots]
     lines.append(("✅" if len(ids) == len(set(ids)) else "⛔", "bot ids are unique"))
     for bot in selected:
+        if bot.get("role") == "retired" and not args.slug:
+            continue
         name, d = bot["name"], bot_dir(home, bot)
         agents = d / "AGENTS.md"
         if not agents.exists():
@@ -665,6 +667,15 @@ def needs_readme(needs: dict | None) -> str:
 
 def cmd_share(args) -> int:
     home = bots_home()
+    if args.allow_term:
+        if not args.private:
+            print("⛔ --allow-term is only for a private share: add --private")
+            return 1
+        owner = {t.lower() for t in owner_terms(home)}
+        blocked = [t for t in args.allow_term if t.lower() in owner]
+        if blocked:
+            print(f"⛔ the owner's names are never allowed in a share: {', '.join(blocked)}")
+            return 1
     reg = load_registry(home)
     bot = find_bot(reg, args.slug)
     if not bot:
@@ -727,7 +738,12 @@ def cmd_share(args) -> int:
             "repo and opens a ready prompt. Press Send.\n\n" + needs_readme(needs) +
             "Made with [Hatch](https://github.com/glncy/t3-hatch).\n", home
         ))
-    findings = scan(out, private_terms(args.terms), honor_ignore=False)
+    terms = private_terms(args.terms)
+    if args.allow_term:
+        allowed = {t.lower() for t in args.allow_term}
+        terms = [t for t in terms if t.lower() not in allowed]
+        print(f"ℹ️ allowed in this private share: {', '.join(sorted(args.allow_term))}")
+    findings = scan(out, terms, honor_ignore=False)
     if findings:
         print("\n".join(f"⛔ {f}" for f in findings))
         print(f"\nShare copy left at {out} for review. Nothing was committed.")
@@ -909,6 +925,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repo", required=True, help="<owner>/<name> on GitHub")
     s.add_argument("--out", required=True)
     s.add_argument("--terms", help="extra private-terms file")
+    s.add_argument("--private", action="store_true",
+                   help="the copy goes to a private repo (for a team); allows --allow-term")
+    s.add_argument("--allow-term", action="append", default=[], metavar="TERM",
+                   help="a private term this private share may contain, such as the team's org name (repeatable)")
     s.set_defaults(fn=cmd_share)
 
     s = sub.add_parser("link", help="print a T3 Code prompt link")

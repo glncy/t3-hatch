@@ -22,6 +22,9 @@ Turns one of the owner's bots into a public-safe repo that anyone can set up fro
      installed, blocks the share.
 3. Show the owner the file list and any scan findings. Read every file yourself before calling it clean: the scan
    catches patterns, not meaning.
+   For a **private** team repo, the owner may allow named private terms (the team's org name, for example) with
+   `--private --allow-term <term>`; every other term, the owner's names, home paths, emails, IP addresses and
+   secrets still block it. Never use `--allow-term` for a public share.
 4. **Publishing needs the owner's yes.** On yes: `gh repo create <owner>/<name> --<public|private> --source
    <folder> --push`. Never force-push.
 5. Give the owner the link from the README. The receiver runs `hatch adopt <folder>`: it installs the bundled

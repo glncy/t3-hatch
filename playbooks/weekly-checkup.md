@@ -8,7 +8,8 @@ otherwise end with an empty reply.**
    (`t3_thread_read`). Look for the owner correcting the bot, asking the same thing twice, or getting frustrated;
    questions repeated across messages; turns ended just to wait; unattended runs with no watcher.
 3. **Repeats across bots:** the same mistake in two bots → propose a shared rule for part D of
-   `shared/bot-protocol.md`.
+   `shared/bot-protocol.md`. A preference the owner stated in one bot's thread that holds for all of them, and
+   isn't in the Preferences section of `owner.md` yet → propose it there (rubric point 24).
 4. **Cost:** list every routine (`list_scheduled_tasks`). Flag routines that posted nothing new on most of their
    last runs, run more often than needed, or use a heavier model than the job needs. Suggest the cheaper setting.
    Also compare each bot's live schedules with its `routines.json` (rubric points 21–22): a missing or extra

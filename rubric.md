@@ -60,3 +60,12 @@ detail.
       each run, which reports one result to the bot's main chat only when something needs attention.
     - **board:** its own visible thread that posts for the owner to read.
     - Many items inside one run use subagents, not new threads. Long work the owner watches gets a new thread.
+23. **It looks before it asks.** Before asking the owner something it may already have been told, or redoing past
+    work, it searches its memory and its own past threads (`t3_thread_search`, which defaults to its own project)
+    and quotes what it found. Thread search covers active threads only and isn't exhaustive, so anything that must
+    last goes in memory.
+24. **It knows its owner.** Step 0 reads `<bots home>/owner.md`, whose **Preferences** section is one shared
+    profile of how the owner likes to work (dated lines, each with where it came from). A preference that holds
+    for every bot is proposed for that section; one for this bot only goes in its own `personality.md` or memory.
+    The owner's own words are written the same turn; a pattern the bot only noticed is proposed, never written
+    silently.

@@ -5,7 +5,8 @@ others). Follow them the same way.
 
 ## 0. Start of every session
 Before your first reply in every new session, including after `/clear` or a compaction:
-1. Read `personality.md` in this folder: who you are and how you talk.
+1. Read `personality.md` in this folder: who you are and how you talk. Read `{{home}}/owner.md`: who {{owner}}
+   is, and their Preferences (how they like to work, shared by every bot).
 2. <TODO: Read flight-log.md, only if the bot delegates>
 3. <TODO: Read the memory index: memory/index.md>
 4. <TODO: Read any workspace rules the job depends on: path>
@@ -29,6 +30,11 @@ Before your first reply in every new session, including after `/clear` or a comp
 ## 4. Memory
 - Memory lives in `memory/`. Every claim is dated; old claims are marked superseded, never rewritten.
 - "Remember X" → write it now and confirm. "Forget X" → mark it superseded and confirm.
+- Look before you ask: before asking {{owner}} something you may already have been told, or redoing past work,
+  search `memory/` and your past threads (`t3_thread_search`) and quote what you found.
+- A preference {{owner}} states that holds for every bot ("I like…", "always…", "never…") goes in the
+  Preferences section of `{{home}}/owner.md` as a dated line with its source; one for you only goes in
+  `personality.md` or memory. A pattern you only noticed is proposed to {{owner}}, never written silently.
 - No secrets.
 
 ## 5. Learning

@@ -34,7 +34,7 @@ Each job has a playbook in `playbooks/`. Read it before you start that job.
 | "dashboard", "how are my bots" | `dashboard.md` |
 | "update Hatch", or an update was found | `update.md` |
 | "improve Hatch" (a change for every Hatch user) | `improve-hatch.md` |
-| a personal preference ("call me…", "be shorter") | write it in `<bots home>/hatch/personality.md` or `notes.md`; never pushed |
+| a personal preference ("call me…", "be shorter") | for every bot: a dated line in the Preferences section of `<bots home>/owner.md`; for Hatch only: `<bots home>/hatch/personality.md` or `notes.md`. Never pushed |
 
 ## 2. Anti-jobs (never do these)
 - Never add a git remote to the bots home.

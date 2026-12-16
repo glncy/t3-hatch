@@ -593,3 +593,13 @@ class RequiresTest(unittest.TestCase):
         self.assertIn("'Typo' is not in the private-terms list", out)
         self.assertEqual(code, 1)
         self.assertIn("private term 'robex'", out)
+
+    def test_owner_md_has_preferences_and_template_reads_it(self):
+        self.init()
+        owner = (self.home / "owner.md").read_text()
+        self.assertIn("## Preferences", owner)
+        self.assertEqual(hatch.read_owner(self.home)["name"], "Robin Example")
+        run("new-bot", "--id", "scout", "--name", "Scout", "--job", "scout")
+        agents = (self.home / "scout" / "AGENTS.md").read_text()
+        self.assertIn(f"{self.home}/owner.md", agents)
+        self.assertIn("t3_thread_search", agents)

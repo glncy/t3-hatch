@@ -21,7 +21,7 @@ Prefer the terminal? Clone the repo, add it as a T3 Code project, and say "hi" t
 | "Make me a bot that…" | A one-screen design checked against the [rubric](rubric.md), then the bot's folder, T3 project, thread group and first thread. Hatch checks that the bot actually started. |
 | "Check <bot>" | A scored checkup with before → after fixes. You pick which to apply. |
 | (weekly, if you want it) | A checkup across all bots: friction, repeated mistakes, wasteful routines and Hatch updates. Silent when all is well. |
-| "Share <bot>" | A public-safe copy with fresh history, private data stripped and scanned, and its own one-click link. |
+| "Share <bot>" | A public-safe copy with fresh history, private data stripped and scanned, the skills and helpers it needs bundled, and its own one-click link. |
 | "Dashboard" | A local page with every bot's status, open items and last runs. |
 
 ## How it's laid out
@@ -30,6 +30,19 @@ Prefer the terminal? Clone the repo, add it as a T3 Code project, and say "hi" t
   shared bot protocol, and `scripts/hatch.py` (run `python3 scripts/hatch.py --help`).
 - **Your bots home** (`~/.t3/projects/t3-hatch-bots`, or `$HATCH_HOME`) holds everything that's yours: `bots.json`,
   `owner.md`, your notes, and one folder per bot. Updating Hatch never touches it.
+
+## Sharing bots with a team
+
+Hatch itself needs no skills: anyone can open the link above and build their own bots. To give a teammate one of
+*your* bots, list what it needs in the bot's `requires.json`:
+
+```json
+{"skills": ["team-board"], "helpers": ["team-api"], "mcp": ["team-tracker"], "config": ["~/.config/team/token"]}
+```
+
+"Share <bot>" bundles the skills and helpers, and its README lists the MCP servers and config to set up. Your
+teammate runs `hatch adopt` on the copy: it installs what's bundled (never overwriting theirs) and tells them what
+to connect with their own accounts. Share team bots to a private repo.
 
 ## Updates
 

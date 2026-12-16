@@ -17,7 +17,8 @@
    `hatch doctor <id>` counts what's left. Integrations are MCP servers the owner adds in T3 Code's settings
    (Settings → Tools), named `<org>-<service>`; never a per-bot `.mcp.json`. A helper script several bots share
    goes in `<bots home>/shared/bin/<org>-<tool>`, called by full path, with its token in `~/.config/<org>/`
-   (never in the bots home). Commit.
+   (never in the bots home). List every skill, shared helper, MCP server and config path the job needs in the
+   bot's `requires.json` (`hatch new-bot` writes it empty). Commit.
 4. **Hand over** (with the owner's yes): create the T3 project at the bot's folder (`t3_project_create`, title
    `<Name> · <role>`, no emoji in the title), set the bot's emoji as the project icon (`t3_project_update`), put its `projectId` in `bots.json`, then start its first thread idle (`t3_thread_launch`
    with no message, `runtimeMode: "auto"`). Put that thread in the **🤖 Bots** group (`groups.bots` in `bots.json`). T3 puts a

@@ -12,7 +12,8 @@ detail.
 4. **It carries only what it uses.** Every integration, skill and routine maps to a line of its job. Anything
    else is removed. MCP servers come from T3 Code's settings (Settings → Tools), named `<org>-<service>` (for
    example `acme-tracker`), never a per-bot `.mcp.json`. Helper scripts that several bots share live in
-   `<bots home>/shared/bin/<org>-<tool>` and are called by full path; their tokens live in `~/.config/<org>/`.
+   `<bots home>/shared/bin/<org>-<tool>` and are called by full path; their tokens live in `~/.config/<org>/`. The bot's `requires.json` lists every skill, shared helper, MCP server
+   and config path it needs, so a share can bundle them and `hatch doctor` can check them.
 5. **Silence is a valid answer.** A routine with nothing new or nothing needing the owner posts nothing.
 6. **It survives resets.** `AGENTS.md` starts with a step 0 that reloads personality, live state and memory after
    `/clear` or a compaction.
